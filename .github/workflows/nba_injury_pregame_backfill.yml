@@ -25,6 +25,7 @@ on:
   # SELFHEAL-20261204：每日02:00Z低峰续跑停跑月（403/429冷却后幂等续跑，已存在文件跳过）
   schedule:
     - cron: '0 2 * * *'
+    - cron: '0 20 * * *'
 
 permissions:
   contents: write

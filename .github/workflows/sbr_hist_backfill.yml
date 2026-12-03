@@ -30,6 +30,7 @@ on:
   # SELFHEAL-20261204：每日03:00Z续跑502单场/failed残留（幂等，已存在gid跳过）
   schedule:
     - cron: '0 3 * * *'
+    - cron: '0 21 * * *'
 
 permissions:
   contents: write
