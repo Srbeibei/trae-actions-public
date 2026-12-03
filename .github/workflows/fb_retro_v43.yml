@@ -137,6 +137,13 @@ jobs:
             if git push origin HEAD:main; then exit 0; fi
             echo "push 失败，第 $i 次重试：fetch + rebase（冲突取远端版+重跑recalc合并v43 gate）"
             git fetch --depth=50 origin main
+            # CORR-REBASE-UNSTAGED-20261204：recalc还会重写quality_gate_v120.json等不在add清单的
+            # 跟踪文件，残留未暂存改动会让rebase报"cannot rebase: You have unstaged changes"(exit 128)。
+            # rebase前把data/下残留改动收进产物commit（仅当有改动时）。
+            if ! git diff --quiet -- data/; then
+              git add -A data/
+              git commit --amend --no-edit
+            fi
             if ! git rebase origin/main; then
               # poll每小时重写quality_gate_v119.json（单行JSON必冲突）：
               # 冲突文件取远端最新版，再重跑recalc把本次v43 gate合并进去，继续rebase。
