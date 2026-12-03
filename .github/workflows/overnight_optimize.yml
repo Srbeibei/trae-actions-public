@@ -1,0 +1,166 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。
+# CORR-OVERNIGHT-OPT-20261204：夜间嵌套走前优化 v97（预注册＋双跑审计）。
+#   v96语料2398已增长至2422(cur294)→按v95→v96先例派生v97：只改语料断言与披露，判据/臂/协议逐字不变。
+#   矩阵2分片(ats/ou)各跑 prepare+inner；merge跑 outer×2+finalize+audit（audit=再跑outer+finalize比对
+#   MODELS_SHA256，不一致exit 2）。产物 inner_cache/outer_part/nested_test/audit/tickets_v97 全部入库[skip ci]。
+#   schedule每日22:00Z兜底：guard比对输入sha256与上次audit一致则跳过（语料未变不重算）；dispatch/push强制跑。
+#   触发注记：push触发commit不得带[skip ci]。不构成投注建议。
+name: 夜间嵌套走前优化v97（NBA预注册＋双跑审计）
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/overnight_optimize.yml"
+  schedule:
+    - cron: '0 22 * * *'
+
+concurrency:
+  group: overnight-optimize-v97
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      skip: ${{ steps.fresh.outputs.skip }}
+    steps:
+      - name: 检出私有主仓（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+          filter: blob:none
+      - name: 输入 freshness 守卫（仅schedule生效）
+        id: fresh
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, hashlib
+          R = 'data/research/'
+          inputs = [R + 'agroup_v72_verify/dataset_master_v73.json'] + \
+                   [R + f'agroup_v72_verify/full_log_{s}.json' for s in ('bf', 's2526', 'cur')] + \
+                   [R + 'model_registry_filter.json', R + 'agroup_v92_allformula/tickets_v92.json',
+                    R + 'agroup_v93_crossmarket/tickets_v93.json', R + 'agroup_v94_diversify/tickets_v94.json',
+                    R + 'agroup_v97_nestedopt/predeclare_v97.json']
+          skip = 'false'
+          ap = R + 'agroup_v97_nestedopt/audit_v97.json'
+          if os.environ['EVENT'] == 'schedule' and os.path.exists(ap):
+              prev = json.load(open(ap)).get('input_sha256', {})
+              now = {os.path.basename(p): hashlib.sha256(open(p, 'rb').read()).hexdigest() for p in inputs}
+              if now == prev:
+                  skip = 'true'
+                  print('输入sha与上次audit一致，语料未变，跳过本轮schedule')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
+              f.write(f'skip={skip}\n')
+          print('skip=' + skip)
+          EOF
+
+  part:
+    needs: guard
+    if: needs.guard.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        mk: [ats, ou]
+    steps:
+      - name: 检出私有主仓（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+          filter: blob:none
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned deps
+        run: python -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0
+      - name: prepare + inner ${{ matrix.mk }}
+        env:
+          OMP_NUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
+          MKL_NUM_THREADS: 1
+        run: |
+          set -euo pipefail
+          python3 data/research/agroup_v97_nestedopt/nested_walk_v97.py prepare
+          python3 data/research/agroup_v97_nestedopt/nested_walk_v97.py inner ${{ matrix.mk }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inner_v97_${{ matrix.mk }}
+          path: data/research/agroup_v97_nestedopt/inner_cache_v97_${{ matrix.mk }}.json
+          retention-days: 7
+
+  merge:
+    needs: [guard, part]
+    if: needs.guard.outputs.skip != 'true' && needs.part.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: 检出私有主仓（推送需要完整历史）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: true
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned deps
+        run: python -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: inner_v97_*
+          path: parts/
+      - name: 安置inner缓存
+        run: |
+          set -euo pipefail
+          for mk in ats ou; do
+            cp "parts/inner_v97_$mk/inner_cache_v97_$mk.json" \
+               "data/research/agroup_v97_nestedopt/inner_cache_v97_$mk.json"
+          done
+      - name: outer×2 + finalize + audit（双跑sha门）
+        env:
+          OMP_NUM_THREADS: 1
+          OPENBLAS_NUM_THREADS: 1
+          MKL_NUM_THREADS: 1
+        run: |
+          set -euo pipefail
+          python3 data/research/agroup_v97_nestedopt/nested_walk_v97.py outer ats
+          python3 data/research/agroup_v97_nestedopt/nested_walk_v97.py outer ou
+          python3 data/research/agroup_v97_nestedopt/nested_walk_v97.py finalize
+          python3 data/research/agroup_v97_nestedopt/nested_walk_v97.py audit
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: 提交优化产物（append-only研究目录）
+        run: |
+          set -euo pipefail
+          git add data/research/agroup_v97_nestedopt/
+          if git diff --cached --quiet; then
+            echo "nothing to commit"
+            exit 0
+          fi
+          git commit -m "nested opt v97: corpus 2422 walk-forward + double-run audit [skip ci]"
+      - name: 推送（冲突union合并重试）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3

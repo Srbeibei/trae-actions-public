@@ -27,6 +27,9 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/sbr_hist_backfill.yml"
+  # SELFHEAL-20261204：每日03:00Z续跑502单场/failed残留（幂等，已存在gid跳过）
+  schedule:
+    - cron: '0 3 * * *'
 
 permissions:
   contents: write
