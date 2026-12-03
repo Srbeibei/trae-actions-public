@@ -1,0 +1,82 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: NBA伤病赛前版逐时采集（入模红线渠道）
+
+# CORR-INJURY-PREGAME-20261203：用户红线＝入模特征必须用赛前采集的档案。
+#   每小时:20抓当前ET日期最新15分钟版（向下回探≤2h）→ pdf_pregame/{日期}/＋解析。
+#   每场比赛的赛前版＝时间戳≤开赛时刻的最新版（逐时锚，≤1h陈旧，入模时披露）。
+#   当日漏采的整点锚可由 pregame_backfill 当月分片重跑补齐（幂等）。
+#   赛后终版（05_00PM，nba_injury_backfill渠道）仅审计/校准/语料，绝不入模。
+#   append-only只增不改；0.7s限速；403/429即停（下小时cron自动重试）。
+#   触发注记：push触发commit不得带[skip ci]。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "20 * * * *"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/nba_injury_pregame.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nba-injury-pregame
+  cancel-in-progress: false
+
+jobs:
+  pregame:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: pdftotext（poppler）
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: |
+          sudo mkdir -p /workspace
+          sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 赛前最新版采集（≤8请求）
+        run: |
+          rc=0
+          python3 /workspace/scripts/archive/nba_injury_archive.py --mode pregame || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+
+      - name: 提交新归档（append-only）
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "无新增归档"
+          else
+            git commit -m "injury_pregame: 逐时赛前版归档 [skip ci]"
+          fi
+
+      - name: 推送（冲突union合并重试）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3
+
+      - name: 早停标记
+        if: env.script_rc == '3'
+        run: echo "::warning::pregame遇403/429早停，下小时cron自动重试"

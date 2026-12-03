@@ -1,0 +1,89 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: NBA伤病赛前版历史回补（新格式≥2025-12-22，按月分片）
+
+# CORR-INJURY-PREGAME-20261203：用户红线＝入模特征必须用赛前采集的档案。
+#   新格式（≥2025-12-22）官方15分钟版历史全量保留、匿名可达（本地探测核实）→
+#   每比赛日抓ET整点锚12PM..10PM共11版（整点404退:15/:30/:45首个命中），
+#   覆盖全部典型开赛时刻；每场赛前版＝时间戳≤开赛的最近锚（≤1h陈旧，入模披露）。
+#   ≤2025-12-21旧格式日已有09AM/01PM/05PM三版＝赛前近似（05PM距晚场开赛约2h），
+#   无需新抓，入模时须披露旧格式近似口径。
+#   当月分片在月末后重跑一次补齐当月后段（幂等）；休赛月份无比赛日=快速空跑。
+#   0.7s限速；403/429即停rc=3可续跑；已存在文件一律跳过=断点续跑。
+#   产物 pdf_pregame/{日期}/＋parsed_pregame/{日期}/{版本}.json＋state_pregame_{月}.json，
+#   append-only只增不改；只存档，入模映射后续另行派生。不构成投注建议。
+#   触发注记：push触发commit不得带[skip ci]。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/nba_injury_pregame_backfill.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency:
+      group: injury-pregame-bf-${{ matrix.month }}
+      cancel-in-progress: false
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        month: ["2025-12", "2026-01", "2026-02", "2026-03", "2026-04", "2026-05",
+                "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]
+    steps:
+      - name: 检出（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: pdftotext（poppler）
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: |
+          sudo mkdir -p /workspace
+          sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 回补 ${{ matrix.month }}（断点续跑，403/429即停）
+        run: |
+          rc=0
+          python3 /workspace/scripts/archive/nba_injury_archive.py --mode pregame_backfill --month "${{ matrix.month }}" || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+
+      - name: 提交新归档（append-only）
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "无新增归档"
+          else
+            git commit -m "injury_pregame_bf: ${{ matrix.month }} 赛前版锚归档 [skip ci]"
+          fi
+
+      - name: 推送（冲突union合并重试）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3
+
+      - name: 早停标记（403/429）
+        if: env.script_rc == '3'
+        run: echo "::warning::${{ matrix.month }} 遇403/429早停，state已保存，可重新触发续跑"
