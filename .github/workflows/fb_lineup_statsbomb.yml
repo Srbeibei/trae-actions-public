@@ -1,0 +1,63 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: 足球阵容StatsBomb法甲21-23交叉校验
+
+# CORR-FB-LINEUP-20261203：StatsBomb开放数据（许可干净）法甲2021/22+2022/23开放场次
+#   （实测子集26+32=58场，非全季；目录已改版matches/{comp}/{season}.json）
+#   Starting XI 提取→瘦身存档 data/archive/lineups/soccer_statsbomb/{season}/，
+#   再与ESPN fra.1档按日期+队名对场，比对首发11人姓名与阵型，
+#   结果sidecar data/archive/sidecars/fb_lineup_statsbomb_check.json（诚实报告未对上场）。
+#   ≤1rps；403/429即停rc=3可续跑；events大文件只提取首发后即弃，不入git。
+#   ESPN fra.1分片收口后可重新触发本workflow刷新compare覆盖率。
+#   触发注记：push触发commit不得带[skip ci]。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/fb_lineup_statsbomb.yml'
+
+concurrency:
+  group: fb-lineup-statsbomb
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 映射 /workspace 绝对路径（脚本硬编码约定，勿改脚本）
+        run: sudo mkdir -p /workspace && sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: fetch＋compare（断点续跑，403/429即停）
+        run: |
+          rc=0
+          python3 /workspace/scripts/archive/fb_lineup_statsbomb_check.py --stage all || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+      - name: finalize 提交（冲突稳健重试）
+        run: |
+          git add -A
+          git diff --cached --quiet || git commit -m "fb_lineup_statsbomb: 法甲21-23校验档 [skip ci]"
+          python3 /workspace/scripts/poll/git_push_retry.py 3
+      - name: 早停标记（403/429）
+        if: env.script_rc == '3'
+        run: echo "::warning::statsbomb校验遇403/429早停，已存部分可续跑"

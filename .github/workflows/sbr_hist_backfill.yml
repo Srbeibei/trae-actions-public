@@ -1,0 +1,94 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: SBR历史逐变化盘口序列回补（镜像，按赛季分片）
+
+# CORR-SBR-HIST-20261203：用户已批准全量回补827比赛日（探测20/20场成功）。
+#   渠道 http://contests.sportsbookreview.com 镜像（匿名可达；主域403）。
+#   每请求前sleep 2.5s；403/429立即全停（state记stop_reason，job仍提交已抓部分，
+#   可重复触发续跑）；其他瞬时错误记failed跳过。已存在gid一律跳过=断点续跑。
+#   矩阵6赛季（2021-22..2026-27），max-parallel 2 降低聚合频率。
+#   产物 data/archive/sbr_hist/{season}/{gid}.json.gz ＋ state_{season}.json，
+#   append-only只增不改；只存档不入模；不构成投注建议。
+#   触发注记：push触发commit不得带[skip ci]。
+# RE-TRIGGER-20261203-2：首轮run47089594527检出旧commit（日期域受限）。本轮用
+#   连续整季域补延伸段（含季后赛）＋failed_dates（2022-12-13/2025-01-09/2026-04-05）；
+#   已存在gid一律跳过=幂等，只增不改。
+# RE-TRIGGER-20261203-3：续跑run47132135199四片收口（2021-22/2023-24全清，2022-23补回
+#   2022-12-13、2024-25补回315938）；2025-26/2026-27两片3秒即败=GitHub runner分配失败
+#   （steps空、日志BlobNotFound），非抓取失败无403/429。本轮续跑：2025-26整季延伸＋
+#   2026-04-05(363184)、2026-27延伸至当日、2022-23重试2023-03-27(271147)；
+#   state加载时清除已入库gid的failed_games残留（0c4b7735b）。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/sbr_hist_backfill.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    concurrency:
+      group: sbr-hist-backfill-${{ matrix.season }}
+      cancel-in-progress: false
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        season: ["2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - name: Python 3.12（脚本纯stdlib）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: |
+          sudo mkdir -p /workspace
+          sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 回补 ${{ matrix.season }}（断点续跑，403/429即停）
+        run: |
+          rc=0
+          python3 /workspace/scripts/audit/sbr_hist_backfill.py --season "${{ matrix.season }}" || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+
+      - name: 提交新归档（append-only，只增不覆盖）
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "无新增归档"
+          else
+            git commit -m "sbr_hist: ${{ matrix.season }} 逐变化序列归档 [skip ci]"
+          fi
+
+      - name: 推送（冲突union合并重试）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3
+
+      - name: 早停标记（403/429）
+        if: env.script_rc == '3'
+        run: echo "::warning::${{ matrix.season }} 遇403/429早停，state已保存，可重新触发续跑"

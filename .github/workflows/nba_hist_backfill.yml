@@ -1,0 +1,153 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: NBA历史赔率补采＋全量审计（CI矩阵4分片）
+
+# 逐日 ESPN scoreboard + ActionNetwork 抓取瘦身存档（data/research/hist_raw/nba/{YYYY-MM}.json），
+# 日期域=bigtable∪v118 实际比赛日（约827日，~1654请求）。4个赛季分片并行抓取，
+# merge 合并后跑 nba_ledger_audit_v2.py 全量交叉验证＋v118 AN赔率回填，自动提交推送。
+# 实测：AN 2021-22/2022-23 无赔率(markets={})；2023-24 仅Consensus；2024-25起多book含Open。
+# 仅手动触发；纯stdlib无pip依赖；断点续跑（重跑自动跳过已抓日期）。
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+jobs:
+  part:
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - start: '2021-10-01'
+            end: '2022-06-30'
+          - start: '2022-10-01'
+            end: '2023-06-30'
+          - start: '2023-10-01'
+            end: '2024-06-30'
+          - start: '2024-10-01'
+            end: '2026-12-31'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+
+      - name: 本片逐日抓取（断点续跑，限速0.7s，重试3次）
+        env:
+          START: ${{ matrix.start }}
+          END: ${{ matrix.end }}
+        run: |
+          set -eu
+          cd /workspace
+          python3 scripts/audit/nba_hist_fetch.py --start "$START" --end "$END"
+
+      - name: 上传分片产物
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hist-part-${{ strategy.job-index }}
+          path: data/research/hist_raw/nba/*.json
+          retention-days: 30
+          if-no-files-found: error
+
+  merge:
+    needs: part
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 建立 /workspace 符号链接
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+
+      - name: 下载4分片产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: hist-part-*
+          path: ${{ runner.temp }}/parts_raw
+
+      - name: 合并分片（每月取dates_fetched超集版本；仓库旧文件为探测子集可覆盖）
+        run: |
+          set -eu
+          python3 - <<'PY'
+          import os, json, glob, shutil, collections
+          dst = "/workspace/data/research/hist_raw/nba"
+          by_month = collections.defaultdict(list)
+          for f in sorted(glob.glob(os.environ["RUNNER_TEMP"] + "/parts_raw/hist-part-*/*.json")):
+              by_month[os.path.basename(f)].append(f)
+          os.makedirs(dst, exist_ok=True)
+          for b, files in sorted(by_month.items()):
+              versions = [(f, set((json.load(open(f)).get("meta") or {}).get("dates_fetched") or [])) for f in files]
+              best = max(versions, key=lambda v: len(v[1]))
+              for f, d in versions:
+                  assert d <= best[1], f"{b}: {f} 日期不是最优版本子集"
+              target = os.path.join(dst, b)
+              if os.path.exists(target):
+                  old = set((json.load(open(target)).get("meta") or {}).get("dates_fetched") or [])
+                  assert old <= best[1], f"{b}: 仓库旧日期未被覆盖"
+              shutil.copyfile(best[0], target)
+          print(f"合并完成: {len(by_month)} 月文件")
+          PY
+          ls -l /workspace/data/research/hist_raw/nba
+
+      - name: 全量审计＋v118赔率回填
+        run: |
+          set -eu
+          cd /workspace
+          python3 scripts/audit/nba_ledger_audit_v2.py
+
+      - name: 提交并推送产物
+        run: |
+          cd /workspace
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/research/hist_raw/nba data/research/audit_20261202 data/research/nba_t1h_v118/odds_backfill.json
+          if git diff --cached --quiet; then echo "无产物变更"; exit 0; fi
+          git commit -m "NBA历史赔率补采＋bigtable/v118全量审计（CI矩阵4分片合并） $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 失败，第 $i 次重试：fetch + rebase"
+            git fetch --depth=50 origin main
+            git rebase origin/main || { git rebase --abort; exit 1; }
+          done
+          exit 1

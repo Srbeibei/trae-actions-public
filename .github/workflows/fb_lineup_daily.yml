@@ -1,0 +1,60 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: 足球阵容每日归档（ESPN近3日，CORR-FB-LINEUP-20261203）
+
+# 历史回补之外的日常延续：每日06:40Z抓近3个UTC日六联赛已完赛场阵容（≤1rps，约50请求）。
+# 防止归档域随时间截止（与NBA伤病每日cron同思路）。只存档不入模。
+# 自测：push且变更仅涉及本文件时自动触发一次。触发commit不得带[skip ci]。
+on:
+  schedule:
+    - cron: '40 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/fb_lineup_daily.yml'
+
+concurrency:
+  group: fb-lineup-daily
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  recent:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 映射 /workspace 绝对路径（脚本硬编码约定，勿改脚本）
+        run: sudo mkdir -p /workspace && sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: 近3日六联赛阵容归档（断点续跑，403/429即停）
+        run: |
+          rc=0
+          python3 /workspace/scripts/archive/fb_lineup_archive.py --recent 3 || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+      - name: finalize 提交（冲突稳健重试）
+        run: |
+          git add -A
+          git diff --cached --quiet || git commit -m "fb_lineup_daily: $(date -u +%Y%m%dT%H%M)Z 近3日阵容 [skip ci]"
+          python3 /workspace/scripts/poll/git_push_retry.py 3
+      - name: 早停标记（403/429）
+        if: env.script_rc == '3'
+        run: echo "::warning::fb_lineup_daily 遇403/429早停，state已保存，次日cron自动续跑"

@@ -1,0 +1,90 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: 历史足球小时级变盘回补（parquet派生，零抓取）
+
+# CORR-HOURLY-ARCHIVE-20261203 P3：历史足球分钟级语料 → 小时级变盘序列离线派生。
+#   来源两套本地parquet语料（kaggle=data/football/odds_movements；ah=data/football/odds_movements_ah），
+#   零新抓取；每场逐整点小时取「ts≤H最后一条有效报价」锚（Pinnacle优先，无则Singbet），绝不插值。
+#   产物 data/archive/hourly_hist/fb/<corpus>/<league>/<season>.parquet 分片 append-only：
+#   已存在即跳过=断点续跑；单轮跑不完可重复 dispatch 续跑直至 index.json 覆盖全部分片。
+#   本期只存档不入模；不构成投注建议。
+#   2026-12-03 触发注记：push触发commit不得带[skip ci]，否则GitHub跳过workflow触发。
+on:
+  workflow_dispatch:
+  # 本文件变更时自测一次（产物 commit 不含本文件，不会循环触发）
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/hist_hourly_backfill.yml"
+
+permissions:
+  contents: write
+
+# 独立并发组：全量派生可达数十分钟，若共享workspace-push会阻塞小时轮询；
+# 自身串行防双跑，与小时轮的push竞争由git_push_retry union合并兜底（产物路径不重叠）。
+concurrency:
+  group: hist-hourly-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库（全量提交历史＋blob按需，供 pull --rebase 与历史语料blob取用）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - name: Python 3.12（与本地冻结环境同 minor 版本）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace，照抄 poll_2h.yml 语义）
+        run: |
+          sudo mkdir -p /workspace
+          sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: 安装与本地一致的依赖版本（冻结可复现）
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 pandas==3.1.1 pyarrow==26.0.1
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 重组分卷语料（>100MB原文件被gitignore，库内仅gh_split_parts分卷；本地md5已验证cat拼接一致）
+        run: |
+          cd /workspace/data/football/odds_movements
+          for f in odds_1x2 odds_ah; do
+            if [ ! -f "$f.parquet" ]; then
+              cat gh_split_parts/$f.parquet.part-* > "$f.parquet"
+              echo "重组 $f.parquet ($(stat -c%s "$f.parquet") bytes)"
+            fi
+          done
+
+      - name: 派生小时级变盘分片（断点续跑：已存在分片跳过）
+        run: python3 /workspace/scripts/archive/hist_hourly_backfill.py --corpus both
+
+      - name: 提交新分片（append-only，只增不覆盖）
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "无新增分片（全部已存在）"
+          else
+            git commit -m "hist_hourly_backfill: 历史足球小时级变盘派生 [skip ci]"
+          fi
+
+      - name: 推送（冲突union合并重试，append-only只增不删）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3

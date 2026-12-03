@@ -1,0 +1,89 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: 足球阵容历史档回补（ESPN，联赛×赛季分片）
+
+# CORR-FB-LINEUP-20261203：用户已批准立项「ESPN + StatsBomb 校验」。
+#   月度scoreboard白名单（1请求/月）＋单场summary取首发11人/阵型/换人/比分。
+#   每请求间隔1.0s（≤1rps）；403/429立即全停（state记stop_reason，job仍提交已抓部分，
+#   可重复触发续跑）；已存在gid一律跳过=断点续跑。
+#   矩阵6联赛×6赛季=36分片，max-parallel 2 降低聚合push频率。
+#   产物 data/archive/lineups/soccer/{lg}/{season}/{gid}.json.gz ＋ state_{lg}_{season}.json，
+#   append-only只增不改；只存档不入模；不构成投注建议。
+#   触发注记：push触发commit不得带[skip ci]。
+# RE-TRIGGER-20261203-2：补eng.1/esp.1/bra.1三片2026-27失败分片（旧push脚本遇.gz
+#   二进制冲突崩溃，修复00d75eb3已在main）；同时收进行中赛季新增场次。gid跳过=幂等。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/fb_lineup_backfill.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    concurrency:
+      group: fb-lineup-${{ matrix.league }}-${{ matrix.season }}
+      cancel-in-progress: false
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        league: ["eng.1", "esp.1", "ita.1", "ger.1", "fra.1", "bra.1"]
+        season: ["2021-22", "2022-23", "2023-24", "2024-25", "2025-26", "2026-27"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - name: Python 3.12（脚本纯stdlib）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: |
+          sudo mkdir -p /workspace
+          sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 回补 ${{ matrix.league }} ${{ matrix.season }}（断点续跑，403/429即停）
+        run: |
+          rc=0
+          python3 /workspace/scripts/archive/fb_lineup_archive.py --league "${{ matrix.league }}" --season "${{ matrix.season }}" || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+
+      - name: 提交新归档（append-only，只增不覆盖）
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "无新增归档"
+          else
+            git commit -m "fb_lineup: ${{ matrix.league }} ${{ matrix.season }} 阵容归档 [skip ci]"
+          fi
+
+      - name: 推送（冲突union合并重试）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3
+
+      - name: 早停标记（403/429）
+        if: env.script_rc == '3'
+        run: echo "::warning::${{ matrix.league }} ${{ matrix.season }} 遇403/429早停，state已保存，可重新触发续跑"

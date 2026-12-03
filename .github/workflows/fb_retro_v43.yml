@@ -1,0 +1,157 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: 足球v43伪前向强化（审计+selection走前+质量门，CI算力）
+
+# 手动触发：沙箱空闲会被回收，长任务放CI跑。
+# 流程：fb_audit_v43（只读审计，gate不过即停）→ fb_walk_v43 all（3Δ×24臂双跑+selection+gate）
+#       → recalc_quality_v119（合并v43 gate，archived剔出fb_pairs）。
+# 产物 commit回main，网站每10min自动拉取。预计60~90min（v42双跑约50min+selection网格+审计）。
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+jobs:
+  v43:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pin依赖（与沙箱/预声明一致；audit需pandas/pyarrow）
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas pyarrow
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+          mkdir -p data/research/fb_ahou_v43 data/research/audit_20261202 data/research/_model_archive
+
+      - name: 重组>100MB拆分parquet（odds_1x2/odds_ah，cat分片逐字节还原）
+        run: |
+          set -eu
+          cd /workspace/data/football/odds_movements
+          for b in odds_1x2 odds_ah; do
+            if [ ! -f "$b.parquet" ]; then
+              cat gh_split_parts/$b.parquet.part-* > "$b.parquet"
+              echo "重组 $b.parquet: $(stat -c%s $b.parquet)B"
+            fi
+          done
+
+      - name: 运行 v43 只读审计（30场重算+全量一致性+ESPN≥60场；gate不过即停）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_audit_v43.py > data/research/audit_20261202/fb_audit_v43.log 2>&1
+          rc=$?
+          tail -30 data/research/audit_20261202/fb_audit_v43.log
+          exit $rc
+
+      - name: 运行 v43 全量双跑（3Δ档×24臂+selection+quality_gate_fb_v43）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_walk_v43.py all > data/research/fb_ahou_v43/fb_walk_v43_full.log 2>&1
+          rc=$?
+          tail -40 data/research/fb_ahou_v43/fb_walk_v43_full.log
+          exit $rc
+
+      - name: 重算质量门（合并v43 gate；archived剔出fb_pairs）
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/recalc_quality_v119.py > data/research/fb_ahou_v43/recalc_quality_v119.log 2>&1
+          rc=$?
+          cat data/research/fb_ahou_v43/recalc_quality_v119.log
+          exit $rc
+
+      - name: 上传产物保险（push失败也可从artifact恢复，免重跑90min双跑）
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb_v43_products
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            data/research/audit_20261202/fb_audit.json
+            data/research/audit_20261202/fb_audit_v43.log
+            data/research/fb_ahou_v43/fb_test_v43.json
+            data/research/fb_ahou_v43/audit_fb_v43.json
+            data/research/fb_ahou_v43/tickets_v43.json.gz
+            data/research/fb_ahou_v43/match_index_v43.json
+            data/research/fb_ahou_v43/fb_walk_v43_full.log
+            data/research/fb_ahou_v43/recalc_quality_v119.log
+            data/research/_model_archive/quality_gate_fb_v43.json
+            data/research/_model_archive/quality_gate_v119.json
+            data/research/model_registry_filter.json
+
+      - name: 提交并推送产物
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for f in data/research/audit_20261202/fb_audit.json data/research/audit_20261202/fb_audit_v43.log \
+                   data/research/fb_ahou_v43/fb_test_v43.json data/research/fb_ahou_v43/audit_fb_v43.json \
+                   data/research/fb_ahou_v43/tickets_v43.json.gz data/research/fb_ahou_v43/match_index_v43.json \
+                   data/research/fb_ahou_v43/fb_walk_v43_full.log data/research/fb_ahou_v43/recalc_quality_v119.log \
+                   data/research/_model_archive/quality_gate_fb_v43.json \
+                   data/research/_model_archive/quality_gate_v119.json \
+                   data/research/model_registry_filter.json; do
+            if [ -f "$f" ]; then git add "$f"; else echo "缺少产物（前序步骤可能失败）：$f"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "足球v43伪前向强化：审计+selection走前+质量门（CI双跑） $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3 4 5; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 失败，第 $i 次重试：fetch + rebase（冲突取远端版+重跑recalc合并v43 gate）"
+            git fetch --depth=50 origin main
+            if ! git rebase origin/main; then
+              # poll每小时重写quality_gate_v119.json（单行JSON必冲突）：
+              # 冲突文件取远端最新版，再重跑recalc把本次v43 gate合并进去，继续rebase。
+              for f in $(git diff --name-only --diff-filter=U); do
+                echo "冲突文件取远端版：$f"
+                git checkout --ours -- "$f"
+                git add "$f"
+              done
+              python3 scripts/recalc_quality_v119.py >> data/research/fb_ahou_v43/recalc_quality_v119.log 2>&1 \
+                || { git rebase --abort; exit 1; }
+              git add data/research/_model_archive/quality_gate_v119.json \
+                      data/research/model_registry_filter.json \
+                      data/research/fb_ahou_v43/recalc_quality_v119.log
+              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
+            fi
+          done
+          echo "push 五次均失败（产物已上传artifact fb_v43_products，可人工恢复）"
+          exit 1

@@ -1,0 +1,56 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: NBA半小时盘口采样（:30，CORR-HOURLY-ARCHIVE-20261203）
+
+# 与小时轮(:00 auto_poll settle的nba_ticks步)合计2帧/小时。只采样＋派生小时锚＋push，
+# 不跑预测、不动模板。collector纯stdlib单请求（AN当日全场次×多庄家），无pip依赖。
+# 自测：push 且变更仅涉及本文件时自动触发一次；日常改动其他文件不触发。
+# 触发注记：push触发commit不得带[skip ci]，否则GitHub跳过workflow触发。
+on:
+  schedule:
+    - cron: '30 * * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/nba_halfhour.yml'
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 映射 /workspace 绝对路径（脚本硬编码约定，勿改脚本）
+        run: sudo mkdir -p /workspace && sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: NBA 多庄家采样（--once 单轮，ticks追加＋snapshot重建）
+        run: python3 /workspace/.trae/skills/basketball-match-predictor/scripts/nba_odds_collector.py --once
+      - name: 小时锚派生＋覆盖审计（纯本地，零请求）
+        run: python3 /workspace/scripts/archive/hourly_archive.py --nba-only
+      - name: finalize 提交（冲突稳健重试）
+        run: |
+          git add -A
+          git diff --cached --quiet || git commit -m "nba_halfhour: $(date -u +%Y%m%dT%H%M)Z 采样 [skip ci]"
+          python3 /workspace/scripts/poll/git_push_retry.py 3

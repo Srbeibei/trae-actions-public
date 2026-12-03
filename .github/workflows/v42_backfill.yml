@@ -1,0 +1,77 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: 足球v42重仿真走前（SIM-FWD，CI算力）
+
+# 手动触发：沙箱空闲会被回收，长任务放CI跑。v42 all模式自带run1/run2双跑+sha一致性。
+# 产物 fb_test_v42.json / audit_fb_v42.json commit回main，网站每10min自动拉取。
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+jobs:
+  v42:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pin依赖（与沙箱/预声明一致）
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+
+      - name: 运行 v42 全量双跑（3Δ档×24臂）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          python3 scripts/fb_walk_v42.py all > data/research/fb_ahou_v42/fb_walk_v42_full.log 2>&1
+          echo "exit=$?"
+          tail -20 data/research/fb_ahou_v42/fb_walk_v42_full.log
+
+      - name: 提交并推送产物
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/research/fb_ahou_v42/fb_test_v42.json data/research/fb_ahou_v42/audit_fb_v42.json data/research/fb_ahou_v42/fb_walk_v42_full.log
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "足球v42重仿真走前结果（CI双跑） $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 失败，第 $i 次重试：fetch + rebase"
+            git fetch --depth=50 origin main
+            git rebase origin/main || { git rebase --abort; exit 1; }
+          done
+          echo "push 三次均失败"
+          exit 1

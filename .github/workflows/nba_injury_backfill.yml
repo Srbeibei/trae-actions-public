@@ -1,0 +1,84 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: NBA伤病PDF缺日回补＋归档（官方免费渠道）
+
+# CORR-INJURY-ARCHIVE-20261203：NBA伤病集中归档。
+#   collect：injury_cache PDF→archive/pdf＋pdftotext解析→parsed/{date}.json＋predict_*快照→espn/*.json.gz；
+#   backfill：2024-10起比赛日缺PDF的日期从 ak-static.cms.nba.com 官方抓取（0.7s限速）：
+#   ≤2025-12-21旧3后缀(01PM/05PM/09AM)；≥2025-12-22官方文件名改版新格式HH_MM
+#   （每15分钟一份，历史全量保留，优先05_00PM），139日缺口可全量补齐。
+#   失败日期记state.json下次重试；已存在文件一律跳过=断点续跑，append-only。
+#   可重复 dispatch 续跑。只存档不入模；不构成投注建议。
+#   触发注记：push触发commit不得带[skip ci]。
+on:
+  schedule:
+    # CORR-INJURY-DAILY-20261203：每日自动归档当日官方伤病PDF（补遗漏：此前仅手动/push触发，
+    # 未来每日新PDF不会自动入档）。GitHub cron可能延迟/丢轮，外部watchdog(:07/:37 PAT dispatch)兜底。
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/nba_injury_backfill.yml"
+      - "scripts/archive/nba_injury_archive.py"
+      - "scripts/audit/nba_hist_fetch.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nba-injury-backfill
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - name: Python 3.12（脚本纯stdlib）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pdftotext（poppler-utils）
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: |
+          sudo mkdir -p /workspace
+          sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 归档＋缺日回补（断点续跑）
+        run: python3 /workspace/scripts/archive/nba_injury_archive.py --mode all
+
+      - name: 提交新归档（append-only，只增不覆盖）
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "无新增归档"
+          else
+            git commit -m "nba_injury_archive: 伤病PDF解析归档＋缺日回补 [skip ci]"
+          fi
+
+      - name: 推送（冲突union合并重试）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3

@@ -1,0 +1,199 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: 篮球v101全量回溯双跑（SIM-FWD，CI矩阵分片）
+
+# 2026-12-01 用户政策：2020及以前语料已归档封存至 _archive_pre2021/，不计入命中率总表，
+# 新模型不回溯该时段。本workflow仅手动触发（workflow_dispatch），只作存档语料的复现核验用途。
+# 2026-12-01 用户批准算力分片：fullback_walk.py 加 FULLBACK_ONLY='θ/mk' 纯调度开关
+# （计算零改动：模型级random_state=42，组合间无状态传递，单组合产物与串行逐字节一致）。
+# 实测全量6组合需10-13小时CPU，超单job 6小时上限 → 6个并行job各跑1组合并各自双跑sha闸门，
+# merge job 用 merge_parts.py 逐分片复核后确定性合并，产物与单进程字节等价，再自动出报告。
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+jobs:
+  part:
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        combo: ['0.0/ats', '0.0/ou', '0.5/ats', '0.5/ou', '1.0/ats', '1.0/ou']
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    defaults:
+      run:
+        shell: bash
+    env:
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pin依赖（与预声明一致）
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+
+      - name: 冒烟验证分片开关（3块，只含本组合）
+        env:
+          COMBO: ${{ matrix.combo }}
+        run: |
+          set -eu
+          cd /workspace/data/research/_archive_pre2021/nba_fullback_v1
+          SM="$RUNNER_TEMP/smoke"; mkdir -p "$SM"
+          cp dataset_sbr13.json build_report.json predeclare_v101.json "$SM/"
+          FULLBACK_OUT="$SM" FULLBACK_ONLY="$COMBO" SIMFWD_SMOKE=1 python3 fullback_walk.py 2>&1 | tail -4
+          python3 - "$SM" "$COMBO" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1] + '/fullback_test_smoke.json'))
+          th, mk = sys.argv[2].split('/')
+          assert list(d['theta'].keys()) == [th], d['theta'].keys()
+          assert list(d['theta'][th]['markets'].keys()) == [mk]
+          print('[SMOKE-ONLY] 分片开关验证通过:', sys.argv[2])
+          PY
+
+      - name: 本组合全量双跑 run1/run2 并发
+        env:
+          COMBO: ${{ matrix.combo }}
+        run: |
+          set -u
+          cd /workspace/data/research/_archive_pre2021/nba_fullback_v1
+          PART="$RUNNER_TEMP/part"
+          mkdir -p "$PART/run1" "$PART/run2"
+          for r in run1 run2; do
+            cp dataset_sbr13.json build_report.json predeclare_v101.json "$PART/$r/"
+          done
+          echo "[DRIVER] combo=$COMBO start $(date -u +%FT%TZ)"
+          FULLBACK_OUT="$PART/run1" FULLBACK_ONLY="$COMBO" SIMFWD_SMOKE=0 python3 fullback_walk.py > "$PART/full_run1.log" 2>&1 &
+          P1=$!
+          FULLBACK_OUT="$PART/run2" FULLBACK_ONLY="$COMBO" SIMFWD_SMOKE=0 python3 fullback_walk.py > "$PART/full_run2.log" 2>&1 &
+          P2=$!
+          wait $P1; R1=$?
+          wait $P2; R2=$?
+          echo "[DRIVER] combo=$COMBO run1 exit=$R1 run2 exit=$R2 $(date -u +%FT%TZ)"
+          sha() { python3 -c "import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$1"; }
+          { echo "fullback_test $(sha "$PART/run1/fullback_test.json")"; echo "tickets_v101 $(sha "$PART/run1/tickets_v101.json")"; } > "$PART/sha_run1.txt"
+          { echo "fullback_test $(sha "$PART/run2/fullback_test.json")"; echo "tickets_v101 $(sha "$PART/run2/tickets_v101.json")"; } > "$PART/sha_run2.txt"
+          if diff -q "$PART/sha_run1.txt" "$PART/sha_run2.txt" >/dev/null 2>&1; then PASS=true; else PASS=false; fi
+          COMBO="$COMBO" PASS="$PASS" R1="$R1" R2="$R2" PART="$PART" python3 - <<'PY'
+          import json, os
+          p = os.environ['PART']
+          json.dump({'combo': os.environ['COMBO'], 'pass': os.environ['PASS'] == 'true',
+                     'run1_exit': int(os.environ['R1']), 'run2_exit': int(os.environ['R2']),
+                     'sha_run1': open(p + '/sha_run1.txt').read().split(),
+                     'sha_run2': open(p + '/sha_run2.txt').read().split()},
+                    open(p + '/part_gate.json', 'w'), indent=1)
+          PY
+          echo "[DRIVER] combo=$COMBO double_run_pass=$PASS"
+          cat "$PART/sha_run1.txt"
+          tail -4 "$PART/full_run1.log"
+          tail -4 "$PART/full_run2.log"
+          [ "$PASS" = "true" ] && [ "$R1" = "0" ] && [ "$R2" = "0" ]
+
+      - name: 上传分片产物
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/part
+          retention-days: 30
+          if-no-files-found: error
+
+  merge:
+    needs: part
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 建立 /workspace 符号链接
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+
+      - name: 下载6分片产物
+        uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: ${{ runner.temp }}/parts_raw
+
+      - name: 整理分片目录（按combo重命名）
+        run: |
+          set -eu
+          PR="$RUNNER_TEMP/parts"; mkdir -p "$PR"
+          for d in "$RUNNER_TEMP"/parts_raw/part-*; do
+            COMBO=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['combo'])" "$d/part_gate.json")
+            NAME="part_${COMBO//\//_}"
+            mv "$d" "$PR/$NAME"
+            echo "$NAME <- $d"
+          done
+          ls "$PR"
+
+      - name: 逐分片双跑复核＋确定性合并
+        run: |
+          cd /workspace/data/research/_archive_pre2021/nba_fullback_v1
+          python3 merge_parts.py --parts-root "$RUNNER_TEMP/parts" --out /workspace/data/research/_archive_pre2021/nba_fullback_v1
+          cat double_run_gate.json | head -20
+
+      - name: 生成结果报告
+        run: |
+          cd /workspace/data/research/_archive_pre2021/nba_fullback_v1
+          python3 build_result_report.py \
+            --test fullback_test.json \
+            --audit audit_v101.json \
+            --gate double_run_gate.json \
+            --out "/workspace/方案-20261201-篮球全量回溯结果.html"
+          ls -l "/workspace/方案-20261201-篮球全量回溯结果.html"
+
+      - name: 提交并推送产物＋报告
+        run: |
+          cd /workspace
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          D=data/research/_archive_pre2021/nba_fullback_v1
+          git add "$D/fullback_test.json" "$D/tickets_v101.json" "$D/audit_v101.json" "$D/double_run_gate.json" "方案-20261201-篮球全量回溯结果.html"
+          if git diff --cached --quiet; then echo "无产物变更"; exit 0; fi
+          git commit -m "篮球v101全量双跑结果（CI矩阵6分片合并） $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 失败，第 $i 次重试：fetch + rebase"
+            git fetch --depth=50 origin main
+            git rebase origin/main || { git rebase --abort; exit 1; }
+          done
+          exit 1

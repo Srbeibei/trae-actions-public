@@ -1,0 +1,350 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: 每小时轮询预测（NBA+足球，窗口(now,now+2h]）
+
+# CORR-POLL-1H2H-20261201（用户指令：每1h预测未来2h内赛事；重复赛事沿用idx重冻，最新冻结票为准）：
+#   cron每小时:00触发 + auto_poll 内置50分钟最小间隔守卫 = 有效1h周期且容忍丢轮。
+#   看门狗补跑dispatch传force=0尊重守卫；仪表盘手动执行force=1立即跑。
+# CORR-POLL-HOURLY-20261129（历史）：GitHub免费schedule高负载丢轮实测（原cron "0 */2"自11-28起仅3轮/20h且全漂移奇数点），
+#   故改每小时触发+守卫保有效周期。
+#   nba_poll（ESPN开球时间窗）→ fb_poll（Pinnacle快照，12联赛白名单）
+#   → 重建两本大表（build_main_v32 / fb_bigtable_v19，全闸门过才写HTML）
+#   → dossier_update 逐场最新赛前案卷合并（CORR-DOSSIER-20261129）→ commit+push。
+# 背景：Trae Schedule 专用会话不在本沙箱执行（trigger实测无痕迹），迁移到已验证可靠的 Actions 通道。
+# 空窗轮只写轮次log；ledger/冻结票 append-only；不构成投注建议。
+# CORR-FB-PIPELINE-FIX-20261203（本文件变更自测触发本轮云端验证）：修复FB自12-02起predict每轮failure根因——
+#   fb_poll derive①snapguard快照文件名正则下划线→T/Z格式②_lines/pick_main注入11-30生产多档字典主线选择(devig≈0.5)；
+#   fb_bigtable_v19消费侧sha键集/league_cn/n_labeled/审计摘要schema自适应＋event_id统一str(G20倒序对账)；
+#   recalc_quality_v119 NBA源切v119真实赔率kept=8；build_main_v36历史kept分支＋回填freeze_bj取ledger。
+#   本地验证链全过(recalc/build_main/fb_bigtable/dossier/snapshot RC=0)；08:30真前向回填NBA idx2477+FB BRA已冻结append。
+# CORR-FINALIZE-PUSH-20261203：finalize/兜底push冲突改union合并重试（scripts/poll/git_push_retry.py，append-only只增不删），
+#   修复00:53Z轮rebase冲突即abort+exit1致该轮产物丢失＋失败邮件；代码/配置冲突仍保守abort。
+# CORR-INFRA-P0-20261203（基建审计G2）：三并行job打包/上传步加if:always()&&!cancelled()——
+#   子命令步失败（如fb_poll/settle_poll单环节rc!=0）时已完成部分产物仍上传，finalize照常合并，不再整轮丢失。
+#   另纠偏注释：settle_poll实为ledger未结算全量扫描（含陈旧积压，幂等），无6h时间窗。
+on:
+  schedule:
+    - cron: "0 * * * *"
+  workflow_dispatch:
+    inputs:
+      window_hours:
+        description: '预测窗口小时数（仪表盘手动执行；默认2）'
+        type: choice
+        options: ['1', '2', '3', '4', '5']
+        default: '2'
+      force:
+        description: '1=绕过50min守卫立即跑（手动）；0=尊重守卫（看门狗补跑）'
+        type: choice
+        options: ['1', '0']
+        default: '1'
+  # 本文件变更时自测一次（产物 commit 不含本文件，不会循环触发）
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/poll_2h.yml"
+
+permissions:
+  contents: write
+
+# 与每日 workflow 共享同一并发组：串行化对 main 的 push，避免相互覆盖
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+# CORR-POLL-PARALLEL-20261202（用户指令：每小时轮询拆并行子任务）：
+#   predict（核心：未来2h信息收集+预测）/ settle（ledger未结算全量扫描：终盘采集入案卷+完赛结算）/
+#   schedule（未来12h赛程）三job并行，各自打包变更产物为artifact；
+#   finalize（needs三者，if always&&!cancelled）下载解包覆盖→大表/案卷/快照→内部commit/push。
+#   三job产物文件不相交（predict=ledger/冻结批/log；settle=odds_ticks/master/案卷/前向ledger/settle_results/close_lines/settlements；
+#   schedule=espn_schedule_12h.json），解包覆盖安全。50min守卫仅predict保留。
+# CORR-AUTO-CLEAN-20261203（用户指令：梳理自动任务删冗余）：nba_daily/fb_daily每日workflow删除——
+#   其Pinnacle快照/v28结算冻结/伤病池与小时轮重复或无消费方；独有三步（NBA ticks全天快照/足球master结算/前向准入）
+#   迁入settle job步内隔离执行；不另设cron拆分（现4并行job+步内隔离+finalize兜底push已防级联失败）。
+jobs:
+  predict:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库（predict无需G3历史，浅克隆即可）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: Python 3.12（与本地冻结环境同 minor 版本）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace 与 pyenv python 路径）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+
+      - name: 安装与本地一致的依赖版本（冻结可复现）
+        # pandas: fb_bigtable_v19 G3血缘核验所需；requests/urllib3: 两poller与settle_poll出网所需
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3
+
+      - name: git 提交身份（auto_poll 内部 commit 用）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 修复 skill data 符号链接（篮球脚本产物落仓库 data/）
+        run: ln -sfn "$GITHUB_WORKSPACE/data" .trae/skills/basketball-match-predictor/data
+
+      - name: 运行 auto_poll predict（recalc+两poller；不做git）
+        run: |
+          EXTRA=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.window_hours }}" ] && [ "${{ inputs.window_hours }}" != "2" ]; then
+            EXTRA="--window-hours ${{ inputs.window_hours }}"
+          fi
+          FORCE_FLAG="--force"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            FORCE_FLAG=""
+          fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force }}" = "0" ]; then
+            # 看门狗补跑：尊重50min守卫，避免与迟到的schedule双跑
+            FORCE_FLAG=""
+          fi
+          # push自触发/手动dispatch(force=1)=验证轮：--force旁路守卫，保证端到端可复验
+          python3 /workspace/scripts/poll/auto_poll.py predict $FORCE_FLAG $EXTRA
+
+      - name: 打包本子命令变更产物
+        if: ${{ always() && !cancelled() }}
+        run: |
+          git add -A
+          git diff --cached --name-only -z > changed.txt
+          if [ -s changed.txt ]; then
+            tar --null -T changed.txt -czf _job_artifact.tgz
+          else
+            echo "predict 无变更产物"
+          fi
+
+      - name: 上传 predict 产物
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: poll-predict
+          path: _job_artifact.tgz
+          if-no-files-found: ignore
+          retention-days: 1
+
+  settle:
+    runs-on: ubuntu-latest
+    # CORR-AUTO-CLEAN-20261203：迁入nba_ticks/fb_daily/fb_forward_ingest三步（最坏600+300+300+1500s=45min）
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库（浅克隆即可）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: Python 3.12（与本地冻结环境同 minor 版本）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace 与 pyenv python 路径）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+
+      - name: 安装与本地一致的依赖版本（冻结可复现）
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 修复 skill data 符号链接
+        run: ln -sfn "$GITHUB_WORKSPACE/data" .trae/skills/basketball-match-predictor/data
+
+      - name: 运行 auto_poll settle（ticks+足球master结算+前向准入+终盘结算；不受50min守卫；不做git）
+        run: python3 /workspace/scripts/poll/auto_poll.py settle
+
+      - name: 打包本子命令变更产物
+        if: ${{ always() && !cancelled() }}
+        run: |
+          git add -A
+          git diff --cached --name-only -z > changed.txt
+          if [ -s changed.txt ]; then
+            tar --null -T changed.txt -czf _job_artifact.tgz
+          else
+            echo "settle 无变更产物"
+          fi
+
+      - name: 上传 settle 产物
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: poll-settle
+          path: _job_artifact.tgz
+          if-no-files-found: ignore
+          retention-days: 1
+
+  schedule:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库（浅克隆即可）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: Python 3.12（与本地冻结环境同 minor 版本）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace 与 pyenv python 路径）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+
+      - name: 安装与本地一致的依赖版本（冻结可复现）
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 修复 skill data 符号链接
+        run: ln -sfn "$GITHUB_WORKSPACE/data" .trae/skills/basketball-match-predictor/data
+
+      - name: 运行 auto_poll schedule（未来12h赛程；不受50min守卫；不做git）
+        run: python3 /workspace/scripts/poll/auto_poll.py schedule
+
+      - name: 打包本子命令变更产物
+        if: ${{ always() && !cancelled() }}
+        run: |
+          git add -A
+          git diff --cached --name-only -z > changed.txt
+          if [ -s changed.txt ]; then
+            tar --null -T changed.txt -czf _job_artifact.tgz
+          else
+            echo "schedule 无变更产物"
+          fi
+
+      - name: 上传 schedule 产物
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: poll-schedule
+          path: _job_artifact.tgz
+          if-no-files-found: ignore
+          retention-days: 1
+
+  finalize:
+    needs: [predict, settle, schedule]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # v19.1 G3 master血缘核验需 git 历史 blob（旧批钉扎版本随时间远离HEAD，有限depth必出窗）：
+      # 全量提交历史＋blob:none部分克隆，git show 按需取历史blob，闸门语义不放宽。
+      - name: 检出仓库（全量提交历史＋blob按需，供 pull --rebase 与 G3 血缘核验）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Python 3.12（与本地冻结环境同 minor 版本）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace 与 pyenv python 路径）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+
+      - name: 安装与本地一致的依赖版本（冻结可复现）
+        # pandas: fb_bigtable_v19 G3血缘核验加载scripts/fb_integrate_kaggle.py所需（与本地.pylibs同版）
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3
+
+      - name: git 提交身份（auto_poll 内部 commit 用）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 修复 skill data 符号链接（篮球脚本产物落仓库 data/）
+        run: ln -sfn "$GITHUB_WORKSPACE/data" .trae/skills/basketball-match-predictor/data
+
+      - name: 下载三并行job产物（零匹配容错）
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: poll-*
+          path: _artifacts
+
+      - name: 解包各子命令产物覆盖到仓库根
+        run: |
+          if [ -d _artifacts ]; then
+            for d in _artifacts/poll-*; do
+              if [ -f "$d/_job_artifact.tgz" ]; then
+                echo "解包 $d"
+                tar -xzf "$d/_job_artifact.tgz" -C .
+              fi
+            done
+          else
+            echo "无并行产物（三job均无变更或下载失败），finalize 仍重建大表/快照"
+          fi
+          rm -rf _artifacts
+
+      - name: 运行 auto_poll finalize（大表重建+案卷合并+快照+内部commit/push）
+        run: python3 /workspace/scripts/poll/auto_poll.py finalize
+
+      - name: 兜底提交推送（auto_poll 异常退出时残留产物）
+        if: ${{ !cancelled() }}
+        run: |
+          git add -A
+          # 防冲突标记污染main（2026-12-02事故）：带标记的json不入兜底commit
+          CORRUPT=$(git diff --cached --name-only | grep '\.json$' | xargs -r grep -l '^<<<<<<< ' || true)
+          if [ -n "$CORRUPT" ]; then
+            echo "检测到冲突标记，取消暂存: $CORRUPT"
+            echo "$CORRUPT" | xargs -r git reset -q --
+          fi
+          if git diff --cached --quiet; then
+            echo "无残留变更"
+            exit 0
+          fi
+          git commit -m "poll兜底产物 $(date -u +%Y-%m-%dT%H:%MZ)"
+          # CORR-FINALIZE-PUSH-20261203：冲突不再abort即弃产物——union合并重试（append-only只增不删）
+          python3 /workspace/scripts/poll/git_push_retry.py 3
