@@ -99,19 +99,21 @@ jobs:
         run: |
           set -euo pipefail
           python scripts/retro/fullback_walk_v119.py
-      - name: Commit retro products + gates
+      - name: Commit retro products (质量门由recalc维护，不在此覆盖)
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/research/nba_retro_v119/ \
-                  data/research/_model_archive/quality_gate_v119.json \
-                  data/research/_model_archive/quality_gate_v120.json
+          # CORR-RETRO-GATE-GUARD-20261204：quality_gate_v119/v120.json 由小时 recalc_quality_v123 维护(rollprod)，
+          # retro merge 不得覆盖生产质量门；丢弃 merge 本地产物中的 gate 改动，仅提交 retro 研究产物。
+          git checkout -- data/research/_model_archive/quality_gate_v119.json \
+                          data/research/_model_archive/quality_gate_v120.json 2>/dev/null || true
+          git add data/research/nba_retro_v119/
           if git diff --cached --quiet; then
             echo "nothing to commit"
             exit 0
           fi
-          git commit -m "nba retro v119: real-odds walk-forward + quality gates (workflow_dispatch)"
+          git commit -m "nba retro v119: real-odds walk-forward (workflow_dispatch; gate由recalc维护)"
           for i in 1 2 3 4 5; do
             if git push; then
               echo "push ok"
@@ -119,8 +121,6 @@ jobs:
             fi
             echo "push retry $i: pull --rebase (conflict: take remote + re-merge)"
             if ! git pull --rebase origin "${GITHUB_REF_NAME}"; then
-              # poll hourly rewrites quality_gate_v119.json (single-line JSON, conflicts expected):
-              # take remote version for conflicted files, re-run merge to regenerate gates on top.
               for f in $(git diff --name-only --diff-filter=U); do
                 echo "conflict, take remote: $f"
                 git checkout --ours -- "$f"
@@ -130,9 +130,9 @@ jobs:
                 RETRO_OUT="$GITHUB_WORKSPACE/data/research/nba_retro_v119" \
                 python scripts/retro/fullback_walk_v119.py \
                 || { git rebase --abort; exit 1; }
-              git add data/research/nba_retro_v119/ \
-                      data/research/_model_archive/quality_gate_v119.json \
-                      data/research/_model_archive/quality_gate_v120.json
+              git checkout -- data/research/_model_archive/quality_gate_v119.json \
+                              data/research/_model_archive/quality_gate_v120.json 2>/dev/null || true
+              git add data/research/nba_retro_v119/
               GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
             fi
             sleep $((i * 5))
