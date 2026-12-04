@@ -1,6 +1,6 @@
 name: NBA Retro v123 (CORR-NBA-GOVERN-v2 governed rerun, T-1h corpus)
 # CORR-NBA-GOVERN-v2 G4：v123语料(v118暖身+SBR T-1h三季+bigtable补洞)全量伪前向回溯。
-# 工作流文件放公开执行仓（schedule不限流）；checkout私有主仓；产物commit回主仓main。
+# 工作流文件放公开执行仓；checkout私有主仓（token=PRIVATE_REPO_TOKEN，与poll_2h一致）；产物commit回主仓main。
 # 门产物只写 nba_govern_v2/gate_staging（线上gate只由G5 recalc_quality_v123改）。
 # 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
 on:
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Srbeibei/trae-workspace-backup
-          token: ${{ secrets.WORKFLOW_TOKEN }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           fetch-depth: 1
       - uses: actions/setup-python@v5
         with:
@@ -61,7 +61,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Srbeibei/trae-workspace-backup
-          token: ${{ secrets.WORKFLOW_TOKEN }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
@@ -85,7 +85,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${{ secrets.WORKFLOW_TOKEN }}@github.com/Srbeibei/trae-workspace-backup.git"
+          git remote set-url origin "https://x-access-token:${{ secrets.PRIVATE_REPO_TOKEN }}@github.com/Srbeibei/trae-workspace-backup.git"
           for i in 1 2 3 4 5 6; do
             git add data/research/nba_retro_v123/ data/research/nba_govern_v2/gate_staging/
             if git diff --cached --quiet; then echo "no changes"; break; fi
