@@ -1,0 +1,165 @@
+# 足球联赛回溯B阶段：每模型×每联赛 走前重训（24臂×2市场×3训练窗变体，CI算力）
+#   规格权威=基建实施报告-20261203.html 第十六章 16.10~16.12＋predeclare_fb_retro_walk.json（跑前锁死）。
+#   流程：shard 矩阵（ah/ou × main/roll730/decay365，max-parallel 2）各自出锚并commit回私有主仓；
+#         aggregate 等6分片全绿后做矩阵评估＋置换检验＋BH-FDR＋六闸门裁定＋R9对账（mismatch=0硬闸门）。
+#   本文件在公开执行仓运行，checkout私有主仓，产物commit回私有主仓main。
+name: 足球回溯B走前（6分片矩阵＋汇总裁定，CI算力）
+
+# 触发说明：沙箱 GH_TOKEN 为 ghu_ 应用令牌（无 actions:write，dispatch 会 403），
+#   故附 push 自触发——更新本 yml 即跑一次。跑完请勿反复 touch。
+on:
+  workflow_dispatch: {}
+  push:
+    paths:
+      - '.github/workflows/fb_retro_walk.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+jobs:
+  shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        market: [ah, ou]
+        variant: [main, roll730, decay365]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓（全历史，rebase用）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pin依赖（与沙箱/预声明一致）
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas pyarrow
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+
+      - name: 运行走前分片 ${{ matrix.market }}/${{ matrix.variant }}
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/research/fb_retro_walk.py shard --market ${{ matrix.market }} --variant ${{ matrix.variant }} \
+            > data/research/fb_league_retro_v1/retro_walk/shard_${{ matrix.market }}_${{ matrix.variant }}.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_league_retro_v1/retro_walk/shard_${{ matrix.market }}_${{ matrix.variant }}.log
+          exit $rc
+
+      - name: 上传分片产物保险（push失败也可从artifact恢复）
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro_walk_shard_${{ matrix.market }}_${{ matrix.variant }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            data/research/fb_league_retro_v1/retro_walk/shard_${{ matrix.market }}_${{ matrix.variant }}.json.gz
+            data/research/fb_league_retro_v1/retro_walk/shard_${{ matrix.market }}_${{ matrix.variant }}.log
+
+      - name: 提交并推送分片（commit带[skip ci]防自触发循环）
+        if: ${{ !cancelled() }}
+        run: |
+          cd /workspace
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/research/fb_league_retro_v1/retro_walk/shard_${{ matrix.market }}_${{ matrix.variant }}.json.gz \
+                  data/research/fb_league_retro_v1/retro_walk/shard_${{ matrix.market }}_${{ matrix.variant }}.log
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "足球回溯B走前分片 ${{ matrix.market }}/${{ matrix.variant }}（CI） $(date -u +%Y-%m-%dT%H:%MZ) [skip ci]"
+          python3 scripts/poll/git_push_retry.py 3
+
+  aggregate:
+    needs: shard
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓（含6分片最新commit）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pin依赖（与沙箱/预声明一致）
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas pyarrow
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+
+      - name: 运行汇总（矩阵评估＋置换＋FDR＋裁定＋R9对账）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/research/fb_retro_walk.py aggregate \
+            > data/research/fb_league_retro_v1/retro_walk/aggregate.log 2>&1
+          rc=$?
+          tail -40 data/research/fb_league_retro_v1/retro_walk/aggregate.log
+          exit $rc
+
+      - name: 上传汇总产物保险
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro_walk_aggregate
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            data/research/fb_league_retro_v1/retro_walk/fb_retro_test.json
+            data/research/fb_league_retro_v1/retro_walk/retro_walk_audit.json
+            data/research/fb_league_retro_v1/retro_walk/aggregate.log
+
+      - name: 提交并推送汇总产物（commit带[skip ci]）
+        if: ${{ !cancelled() }}
+        run: |
+          cd /workspace
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/research/fb_league_retro_v1/retro_walk/fb_retro_test.json \
+                  data/research/fb_league_retro_v1/retro_walk/retro_walk_audit.json \
+                  data/research/fb_league_retro_v1/retro_walk/aggregate.log
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "足球回溯B走前汇总：矩阵＋置换＋FDR裁定＋R9对账（CI） $(date -u +%Y-%m-%dT%H:%MZ) [skip ci]"
+          python3 scripts/poll/git_push_retry.py 3
