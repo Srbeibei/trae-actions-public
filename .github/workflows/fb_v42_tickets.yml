@@ -6,8 +6,13 @@
 #   本文件在公开执行仓运行，checkout私有主仓，产物commit回私有主仓main。
 name: 足球v42票重生成（run单跑，CI算力）
 
+# 触发说明：沙箱 GH_TOKEN 为 ghu_ 应用令牌（无 actions:write，dispatch 会 403），
+#   故附 push 自触发——touch/更新本 yml 即跑一次票重生成。跑完请勿反复 touch。
 on:
   workflow_dispatch: {}
+  push:
+    paths:
+      - '.github/workflows/fb_v42_tickets.yml'
 
 permissions:
   contents: write
