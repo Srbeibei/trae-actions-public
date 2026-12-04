@@ -93,3 +93,5 @@ jobs:
         run: echo "::warning::${{ matrix.month }} 遇403/429早停，state已保存，可重新触发续跑"
 
 # CORR-REDISPATCH-20261204: 原生cron全仓未触发过(event=schedule零run), 以push自触发补跑; 看门狗兜底待接入
+# CORR-CALENDAR-HOLE-20261204: 主仓nba_hist_fetch.calendar_ext已修（倒序回扫历史空洞＋no_game_dates缓存,
+#   预算300请求/次）→2026-04-12~06-30季后赛比赛日可被枚举, 2026-05/06分片不再空跑。本注记push重触发全月续跑。
