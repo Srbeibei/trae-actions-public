@@ -75,12 +75,23 @@ jobs:
           fi
           ls -l data/research/fb_ahou_v42/tickets_v42.json data/research/fb_ahou_v42/match_index_v42.json
 
-      - name: 提交并推送产物（仅三件）
-        if: ${{ !cancelled() }}
+      - name: 压缩票文件（127MB超GitHub单文件100MB上限，gzip回传）
+        run: |
+          cd /workspace
+          raw=$(sha256sum data/research/fb_ahou_v42/tickets_v42.json | awk '{print $1}')
+          gzip -9 -c data/research/fb_ahou_v42/tickets_v42.json > data/research/fb_ahou_v42/tickets_v42.json.gz
+          dec=$(gzip -dc data/research/fb_ahou_v42/tickets_v42.json.gz | sha256sum | awk '{print $1}')
+          echo "tickets_raw_sha256=$raw"
+          echo "tickets_gunzip_sha256=$dec"
+          if [ "$raw" != "$dec" ]; then echo "gzip解压指纹不一致，abort"; exit 1; fi
+          ls -l data/research/fb_ahou_v42/tickets_v42.json.gz
+
+      - name: 提交并推送产物（仅三件，票为.gz）
+        if: ${{ success() }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/research/fb_ahou_v42/tickets_v42.json data/research/fb_ahou_v42/match_index_v42.json data/research/fb_ahou_v42/fb_test_v42.json
+          git add data/research/fb_ahou_v42/tickets_v42.json.gz data/research/fb_ahou_v42/match_index_v42.json data/research/fb_ahou_v42/fb_test_v42.json
           if git diff --cached --quiet; then
             echo "无产物变更，跳过提交"
             exit 0
