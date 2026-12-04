@@ -1,0 +1,106 @@
+name: NBA Retro v123 (CORR-NBA-GOVERN-v2 governed rerun, T-1h corpus)
+# CORR-NBA-GOVERN-v2 G4：v123语料(v118暖身+SBR T-1h三季+bigtable补洞)全量伪前向回溯。
+# 工作流文件放公开执行仓（schedule不限流）；checkout私有主仓；产物commit回主仓main。
+# 门产物只写 nba_govern_v2/gate_staging（线上gate只由G5 recalc_quality_v123改）。
+# 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: '54 6 4 12 *'   # 一次性触发；run启动后下次提交移除此schedule
+concurrency:
+  group: nba-retro-v123
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [ats, ou]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.WORKFLOW_TOKEN }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: ln -s "$GITHUB_WORKSPACE" /workspace
+      - name: Run retro v123 shard (${{ matrix.market }})
+        env:
+          RETRO_ONLY: ${{ matrix.market }}
+          OPENBLAS_NUM_THREADS: '2'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: python3 scripts/retro/fullback_walk_v123.py
+      - name: Upload shard
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro-v123-${{ matrix.market }}
+          path: |
+            data/research/nba_retro_v123/fullback_test.json
+            data/research/nba_retro_v123/tickets_v123.json
+            data/research/nba_retro_v123/audit_v123.json
+          retention-days: 14
+  merge:
+    needs: walk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.WORKFLOW_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+      - name: Link workspace
+        run: ln -s "$GITHUB_WORKSPACE" /workspace
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: retro-v123-*
+          path: /tmp/retro_parts
+      - name: Merge shards + staging gates
+        env:
+          RETRO_MERGE: /tmp/retro_parts
+          RETRO_OUT: /workspace/data/research/nba_retro_v123
+        run: python3 scripts/retro/fullback_walk_v123.py
+      - name: Formula arms remap v123
+        run: python3 scripts/retro/formula_remap_v123.py
+      - name: Commit products to main repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${{ secrets.WORKFLOW_TOKEN }}@github.com/Srbeibei/trae-workspace-backup.git"
+          for i in 1 2 3 4 5 6; do
+            git add data/research/nba_retro_v123/ data/research/nba_govern_v2/gate_staging/
+            if git diff --cached --quiet; then echo "no changes"; break; fi
+            git commit -m "NBA Retro v123 products: governed rerun (CORR-NBA-GOVERN-v2 G4)"
+            if git push origin HEAD:main; then
+              echo "pushed on attempt $i"; break
+            fi
+            echo "push attempt $i failed, sync and retry"
+            git reset --soft HEAD~1
+            git stash push -u -m retroretry || true
+            git pull --rebase origin main || true
+            git stash pop || true
+            # 冲突时产物以本地重算为准：重跑merge+remap后重新提交
+            for f in $(git diff --name-only --diff-filter=U); do git checkout --theirs "$f" 2>/dev/null || true; git add "$f"; done
+            git rebase --continue 2>/dev/null || true
+            RETRO_MERGE=/tmp/retro_parts RETRO_OUT=/workspace/data/research/nba_retro_v123 python3 scripts/retro/fullback_walk_v123.py
+            python3 scripts/retro/formula_remap_v123.py
+            sleep 5
+          done
+          git log --oneline -2
