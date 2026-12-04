@@ -167,3 +167,5 @@ jobs:
 # CORR-REDISPATCH-20261204: 原生cron全仓未触发过(event=schedule零run), 以push自触发补跑; 看门狗兜底待接入
 
 # CORR-REDISPATCH2-20261204: full-history push trigger test
+
+# CORR-v97-fix2-20261204: tfr直接遍历冻结票models(registry已换v119新臂致KeyError), 修复后重触发
