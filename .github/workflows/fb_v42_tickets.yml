@@ -1,0 +1,91 @@
+# 足球v42票重生成（A阶段研究用，run单跑）：
+#   目的=补齐缺失的 tickets_v42.json / match_index_v42.json（T1年代衰减用），不重训新模型。
+#   与 v42_backfill.yml 的区别：①mode=run（单跑，禁all——all会覆写audit_fb_v42.json）
+#   ②日志写新文件 fb_walk_v42_tickets.log（不覆full.log）③只提交三件票/索引/测试集
+#   ④fb_test_v42.json 期望零漂移：sha256必须等于下方expected，不等即abort不提交。
+#   本文件在公开执行仓运行，checkout私有主仓，产物commit回私有主仓main。
+name: 足球v42票重生成（run单跑，CI算力）
+
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+jobs:
+  v42-tickets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pin依赖（与沙箱/预声明一致）
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+
+      - name: 运行 v42 run单跑（3Δ档×24臂，出票+索引）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          python3 scripts/fb_walk_v42.py run > data/research/fb_ahou_v42/fb_walk_v42_tickets.log 2>&1
+          rc=$?
+          echo "exit=$rc"
+          tail -20 data/research/fb_ahou_v42/fb_walk_v42_tickets.log
+          exit $rc
+
+      - name: 校验 fb_test 零漂移（期望sha256，不等即abort）
+        run: |
+          cd /workspace
+          exp=92141d94d1d2cd41b912f82b7d87f8b0c9834311d9cf6436b49db3a3645ffb6a
+          got=$(sha256sum data/research/fb_ahou_v42/fb_test_v42.json | awk '{print $1}')
+          echo "expected=$exp"
+          echo "actual  =$got"
+          if [ "$exp" != "$got" ]; then
+            echo "fb_test_v42.json 与期望sha不一致，禁止提交，需人工核查"
+            exit 1
+          fi
+          ls -l data/research/fb_ahou_v42/tickets_v42.json data/research/fb_ahou_v42/match_index_v42.json
+
+      - name: 提交并推送产物（仅三件）
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/research/fb_ahou_v42/tickets_v42.json data/research/fb_ahou_v42/match_index_v42.json data/research/fb_ahou_v42/fb_test_v42.json
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "足球v42票重生成（run单跑，fb_test零漂移已验） $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 失败，第 $i 次重试：fetch + rebase"
+            git fetch --depth=50 origin main
+            git rebase origin/main || { git rebase --abort; exit 1; }
+          done
+          echo "push 三次均失败"
+          exit 1
