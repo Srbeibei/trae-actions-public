@@ -36,7 +36,12 @@ jobs:
           python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
           python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
       - name: Link workspace
-        run: ln -s "$GITHUB_WORKSPACE" /workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
       - name: Run retro v123 shard (${{ matrix.market }})
         env:
           RETRO_ONLY: ${{ matrix.market }}
@@ -69,7 +74,12 @@ jobs:
       - name: Pin deps
         run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
       - name: Link workspace
-        run: ln -s "$GITHUB_WORKSPACE" /workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
       - uses: actions/download-artifact@v4
         with:
           pattern: retro-v123-*
