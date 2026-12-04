@@ -91,3 +91,5 @@ jobs:
       - name: 早停标记（403/429）
         if: env.script_rc == '3'
         run: echo "::warning::${{ matrix.month }} 遇403/429早停，state已保存，可重新触发续跑"
+
+# CORR-REDISPATCH-20261204: 原生cron全仓未触发过(event=schedule零run), 以push自触发补跑; 看门狗兜底待接入
