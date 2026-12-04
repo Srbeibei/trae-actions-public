@@ -5,10 +5,6 @@ name: NBA Retro v123 (CORR-NBA-GOVERN-v2 governed rerun, T-1h corpus)
 # 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
 on:
   workflow_dispatch: {}
-  push:
-    branches: [main]
-    paths:
-      - 'trigger_v123.txt'
 concurrency:
   group: nba-retro-v123
   cancel-in-progress: false
@@ -84,6 +80,10 @@ jobs:
         with:
           pattern: retro-v123-*
           path: /tmp/retro_parts
+      - name: Normalize part dirs
+        run: |
+          mv /tmp/retro_parts/retro-v123-ats /tmp/retro_parts/part_ats
+          mv /tmp/retro_parts/retro-v123-ou /tmp/retro_parts/part_ou
       - name: Merge shards + staging gates
         env:
           RETRO_MERGE: /tmp/retro_parts
