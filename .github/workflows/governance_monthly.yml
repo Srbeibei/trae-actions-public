@@ -16,6 +16,11 @@ on:
   schedule:
     - cron: "0 4 * * *"
   workflow_dispatch: {}
+  # 本文件变更时自测一次（幂等守卫保证不重复入账；产物commit不含本文件，不会循环触发）
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/governance_monthly.yml"
 
 concurrency:
   # 与poll/finalize/兜底共组：推送串行化（cancel-in-progress=false不丢在跑tick）
