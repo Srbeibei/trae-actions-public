@@ -1,0 +1,57 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR：本文件在公开执行仓trae-actions-public运行（私有仓Actions计费阻断），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN），台账commit回私有主仓main。
+#   源文件＝私有主仓同名workflow（保留，私有仓Actions恢复后可直接运行）。
+name: governance-monthly
+
+# CORR-GOVERNANCE-v1（方案第③项机制落地，2026-12-05用户批准）：月度复审调度。
+# 与现有poll/看门狗同机制（GitHub Actions cron），纯加法新文件，零改既有workflow/脚本。
+# 每月一次＝每日04:00 UTC cron＋monthly_review.py内置幂等守卫（台账已有该复审月正式记录即跳过）：
+#   目标每月1日运行；GitHub schedule可能丢tick（见poll_watchdog事故注），每日cron保证错过自动补跑，
+#   与poll_2h「小时cron＋内部4h守卫」同构。复审月＝运行日的上一个完整日历月（UTC）。
+# admission_check.py为手动触发，不挂任何调度。
+# ⚠️ 生产实际执行仓＝公开仓 Srbeibei/trae-actions-public（私有仓Actions计费阻断）；
+#   本文件为源文件，镜像到执行仓的checkout须改为私有主仓+PAT（见
+#   data/research/governance_v1/scheduling_wiring_v1.json，待主会话经GitHub API完成）。
+on:
+  schedule:
+    - cron: "0 4 * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  # 与poll/finalize/兜底共组：推送串行化（cancel-in-progress=false不丢在跑tick）
+  group: workspace-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: ${{ github.workspace }}/.pylibs
+      TZ: Asia/Shanghai
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 路径映射（脚本硬编码 /workspace，同poll_2h）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+      - name: 月度复审（stdlib-only，无重计算；幂等：当月已复审即跳过）
+        run: |
+          python3 scripts/governance/monthly_review.py
+      - name: 提交治理台账（append-only）并推送（冲突稳健重试，同poll）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/research/governance_v1
+          git diff --cached --quiet || git commit -m "chore(governance): 月度复审台账 $(date -u +%Y-%m-%dT%H:%MZ)"
+          python3 scripts/poll/git_push_retry.py
