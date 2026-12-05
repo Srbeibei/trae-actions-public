@@ -1,0 +1,50 @@
+name: 轮询看门狗（丢轮补跑）
+
+# CORR-WATCHDOG-20261205（审计P1-4治理台账断档修复）：GitHub免费schedule高负载丢轮实测存在——
+#   每20min检查poll_2h.yml最近一轮createdAt；无活跃轮且距今>75min→dispatch补跑(force=0尊重50min守卫)。
+#   看门狗自身也可能被丢轮，但20min粒度+75min阈值容忍连续丢2次；force=0避免与迟到的schedule双跑。
+#   本workflow在公开执行仓trae-actions-public运行，dispatch同仓poll_2h.yml（其checkout私有主仓）。
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch: {}
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: poll-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: 检查最近轮询并按需补跑
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: Srbeibei/trae-actions-public
+        run: |
+          set -euo pipefail
+          RUNS=$(gh run list --workflow poll_2h.yml --limit 6 --json status,createdAt)
+          ACTIVE=$(echo "$RUNS" | python3 -c "import json,sys; rs=json.load(sys.stdin); print(sum(1 for r in rs if r['status'] in ('queued','in_progress','waiting','requested','pending')))")
+          if [ "$ACTIVE" != "0" ]; then
+            echo "有活跃轮询($ACTIVE)，无需补跑"
+            exit 0
+          fi
+          LAST=$(echo "$RUNS" | python3 -c "import json,sys; rs=json.load(sys.stdin); print(rs[0]['createdAt'] if rs else '')")
+          if [ -z "$LAST" ]; then
+            echo "无任何轮询记录，补跑"
+            gh workflow run poll_2h.yml -f force=0
+            exit 0
+          fi
+          AGE_MIN=$(python3 -c "import datetime; last=datetime.datetime.fromisoformat('$LAST'.replace('Z','+00:00')); print(int((datetime.datetime.now(datetime.timezone.utc)-last).total_seconds()//60))")
+          echo "最近一轮 createdAt=$LAST 距今${AGE_MIN}min"
+          if [ "$AGE_MIN" -gt 75 ]; then
+            echo "超过75min阈值，dispatch补跑(force=0)"
+            gh workflow run poll_2h.yml -f force=0
+          else
+            echo "未超阈值，无需补跑"
+          fi
