@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "*/20 * * * *"
   workflow_dispatch: {}
+  # 本文件变更时自测一次（检查逻辑幂等：未断档只检查不补跑；无产物commit不会循环触发）
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/poll_watchdog.yml"
 
 permissions:
   actions: write
