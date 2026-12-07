@@ -15,6 +15,8 @@ name: 足球阵容历史档回补（ESPN，联赛×赛季分片）
 #   触发注记：push触发commit不得带[skip ci]。
 # RE-TRIGGER-20261203-2：补eng.1/esp.1/bra.1三片2026-27失败分片（旧push脚本遇.gz
 #   二进制冲突崩溃，修复00d75eb3已在main）；同时收进行中赛季新增场次。gid跳过=幂等。
+# CONTINUE-20261207：CORR-DOSSIER-TITAN Phase3续跑——收12-03以来2026-27季新增场次
+#   （历史30分片months_done=12/12全齐，gid跳过秒完；进行中赛季重扫当月）。
 on:
   workflow_dispatch:
   push:
