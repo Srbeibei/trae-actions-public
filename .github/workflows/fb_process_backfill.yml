@@ -1,6 +1,6 @@
 # MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
 #   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
-#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名副本已改惰性(仅workflow_dispatch)防双跑。
 name: 足球过程盘序列回补（Pinnacle AH/OU/胜平负，CORR-DOSSIER-TITAN-20261207）
 
 # CORR-DOSSIER-TITAN-20261207 Phase3-B：pinnapi 过程盘每日续跑。
@@ -10,7 +10,8 @@ name: 足球过程盘序列回补（Pinnacle AH/OU/胜平负，CORR-DOSSIER-TITA
 #   一字不改; 缺失=null不伪造; 过程盘只存档不入模; 冻结目录零改动。
 #   幂等: process_backfill_ledger.jsonl按(action,match_id/event_id)跳过, 重复触发只续跑。
 #   依赖: pandas(fb_integrate_kaggle顶部import); pinnapi模式不读parquet, 无需pyarrow。
-#   触发注记: push自测commit不得带[skip ci]。主仓同名workflow须disable防双跑(公开仓执行)。
+#   触发注记: push自测commit不得带[skip ci]。主仓副本惰性存档(集成token无actions:write无法API disable)。
+#   W5审计: 本注释级微改push触发幂等二跑(预期0写入/ledger不变)。
 on:
   schedule:
     - cron: '15 7 * * *'
