@@ -2,6 +2,7 @@
 #   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN），台账commit回私有主仓main。
 #   源文件＝私有主仓同名workflow（保留，私有仓Actions恢复后可直接运行）。
 name: governance-monthly
+# CORR-GOV-LOCK-20261208／CORR-GOV-AUDIT-PATH-20261208修复自测触发（私有主仓1d25525a9：sha锁受控换v2＋准入审计动态路径；预期幂等SKIP exit0）
 
 # CORR-GOVERNANCE-v1（方案第③项机制落地，2026-12-05用户批准）：月度复审调度。
 # 与现有poll/看门狗同机制（GitHub Actions cron），纯加法新文件，零改既有workflow/脚本。
