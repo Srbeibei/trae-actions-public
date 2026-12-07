@@ -1,0 +1,70 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+name: 足球过程盘序列回补（Pinnacle AH/OU/胜平负，CORR-DOSSIER-TITAN-20261207）
+
+# CORR-DOSSIER-TITAN-20261207 Phase3-B：pinnapi 过程盘每日续跑。
+#   --pinnapi: live案卷(event_<eid>)挂process(ah/ou)＋历史admit案卷books[Pinnacle平博].series；
+#   --pinnapi-win: live挂process.win＋历史新顶层键win_var(三值均>1才有效, draw=None跳过)。
+#   红线: append-only只增series/process/win_var新键, 既有open/close/settle/snapshots/close_lines
+#   一字不改; 缺失=null不伪造; 过程盘只存档不入模; 冻结目录零改动。
+#   幂等: process_backfill_ledger.jsonl按(action,match_id/event_id)跳过, 重复触发只续跑。
+#   依赖: pandas(fb_integrate_kaggle顶部import); pinnapi模式不读parquet, 无需pyarrow。
+#   触发注记: push自测commit不得带[skip ci]。主仓同名workflow须disable防双跑(公开仓执行)。
+on:
+  schedule:
+    - cron: '15 7 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/fb_process_backfill.yml'
+
+concurrency:
+  group: fb-process-backfill
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 检出仓库（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 依赖（pandas仅为共享模块顶部import所需）
+        run: python3 -m pip install --quiet pandas
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: sudo mkdir -p /workspace && sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 取最新快照（排队期间可能有新采样帧）
+        run: git pull --rebase origin main
+
+      - name: 过程盘回补（pinnapi AH/OU＋胜平负，ledger幂等续跑）
+        run: python3 /workspace/scripts/fb_process_backfill.py --pinnapi --pinnapi-win
+
+      - name: finalize 提交（append-only，冲突稳健重试）
+        run: |
+          git add -A
+          git diff --cached --quiet || git commit -m "fb_process_backfill: $(date -u +%Y%m%dT%H%M)Z pinnapi过程盘续跑 [skip ci]"
+          python3 /workspace/scripts/poll/git_push_retry.py 3
