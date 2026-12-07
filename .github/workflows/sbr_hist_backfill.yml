@@ -21,6 +21,9 @@ name: SBR历史逐变化盘口序列回补（镜像，按赛季分片）
 #   （steps空、日志BlobNotFound），非抓取失败无403/429。本轮续跑：2025-26整季延伸＋
 #   2026-04-05(363184)、2026-27延伸至当日、2022-23重试2023-03-27(271147)；
 #   state加载时清除已入库gid的failed_games残留（0c4b7735b）。
+# RE-TRIGGER-20261208: 23:37:04Z run47946099822五片成功，2025-26片script_rc=0但推送遇
+#   并发高峰（poll/injury/各片/主会话commit）3次重试耗尽＝瞬时push竞争非抓取失败。
+#   本轮续跑：已存在gid跳过=幂等，只增不改；独立赛季并发组不占workspace-push。
 on:
   workflow_dispatch:
   push:
