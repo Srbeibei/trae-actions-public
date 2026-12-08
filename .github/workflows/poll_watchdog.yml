@@ -5,8 +5,8 @@ name: 轮询看门狗（丢轮补跑）
 #   看门狗自身也可能被丢轮，但20min粒度+75min阈值容忍连续丢2次；force=0避免与迟到的schedule双跑。
 #   本workflow在公开执行仓trae-actions-public运行，dispatch同仓poll_2h.yml（其checkout私有主仓）。
 on:
-  schedule:
-    - cron: "*/20 * * * *"
+  # CORR-WATCHDOG-MIRROR-20261206：镜像copy不再schedule（真看门狗在trae-actions-public；
+  # 数据仓copy用自身github.token dispatch公开仓必403，每20min空转失败刷邮件）。仅留手动dispatch。
   workflow_dispatch: {}
   # 本文件变更时自测一次（检查逻辑幂等：未断档只检查不补跑；无产物commit不会循环触发）
   push:
@@ -52,4 +52,48 @@ jobs:
             gh workflow run poll_2h.yml -f force=0
           else
             echo "未超阈值，无需补跑"
+          fi
+
+      # CORR-ROUND-MANIFEST-A2-20261209（plan_v3 A2）：产物面校验——读私有仓round_manifest.json，
+      # 逐产物gh api contents存在性（目录＝非空列表；文件＝type file）；缺→dispatch补跑(force=0)。
+      # 与时间阈值检查互补：轮次新鲜但产物缺失（finalize崩溃/推送面漏目录）也能被发现。
+      - name: A2 manifest产物面校验（缺产物补跑）
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          ACTIVE=$(gh run list -R Srbeibei/trae-actions-public --workflow poll_2h.yml --limit 6 --json status | python3 -c "import json,sys; rs=json.load(sys.stdin); print(sum(1 for r in rs if r['status'] in ('queued','in_progress','waiting','requested','pending')))")
+          if [ "$ACTIVE" != "0" ]; then
+            echo "有活跃轮询($ACTIVE)，跳过manifest校验"
+            exit 0
+          fi
+          MISS=$(python3 <<'PY'
+          import json, subprocess, base64
+          REPO = 'Srbeibei/trae-workspace-backup'
+          def api(path):
+              return subprocess.run(['gh', 'api', f'repos/{REPO}/contents/{path}'],
+                                    capture_output=True, text=True)
+          r = api('data/research/poll_rounds/round_manifest.json')
+          if r.returncode != 0:
+              print('manifest'); raise SystemExit
+          m = json.loads(base64.b64decode(json.loads(r.stdout)['content']))
+          missing = []
+          for p in m['artifacts']:
+              rr = api(p.rstrip('/'))
+              if rr.returncode != 0:
+                  missing.append(p); continue
+              d = json.loads(rr.stdout)
+              if p.endswith('/'):
+                  if not isinstance(d, list) or not d:
+                      missing.append(p)
+              elif d.get('type') != 'file' or not d.get('size'):
+                  missing.append(p)
+          print(','.join(missing))
+          PY
+          )
+          if [ -n "$MISS" ]; then
+            echo "manifest缺产物: $MISS → dispatch补跑(force=0)"
+            gh workflow run poll_2h.yml -R Srbeibei/trae-actions-public -f force=0
+          else
+            echo "manifest产物面完整"
           fi
