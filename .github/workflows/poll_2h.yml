@@ -142,8 +142,9 @@ jobs:
 
   settle:
     runs-on: ubuntu-latest
-    # CORR-AUTO-CLEAN-20261203：迁入nba_ticks/fb_daily/fb_forward_ingest三步（最坏600+300+300+1500s=45min）
-    timeout-minutes: 50
+    # CORR-AUTO-CLEAN-20261203：迁入nba_ticks/fb_daily/fb_forward_ingest三步
+    # CORR-DOSSIER-ENRICH-20261208：加fb_espn_ucl/fb_dossier_enrich/hourly_archive后最坏上限600+300+600+300+600+1500+600=4500s=75min
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
