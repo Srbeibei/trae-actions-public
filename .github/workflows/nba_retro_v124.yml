@@ -7,11 +7,6 @@ name: NBA Retro v124 (CORR-NBA-GOVERN-v3 governed rerun, MOM16 corpus)
 # 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
 on:
   workflow_dispatch: {}
-  # 一次性push触发（修复MKS+v93键后全量重跑; gh dispatch 403无actions:write; run启动后移除）
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/nba_retro_v124.yml"
 concurrency:
   group: nba-retro-v124
   cancel-in-progress: false
