@@ -5,8 +5,8 @@ name: 轮询看门狗（丢轮补跑）
 #   看门狗自身也可能被丢轮，但20min粒度+75min阈值容忍连续丢2次；force=0避免与迟到的schedule双跑。
 #   本workflow在公开执行仓trae-actions-public运行，dispatch同仓poll_2h.yml（其checkout私有主仓）。
 on:
-  # CORR-WATCHDOG-MIRROR-20261206：镜像copy不再schedule（真看门狗在trae-actions-public；
-  # 数据仓copy用自身github.token dispatch公开仓必403，每20min空转失败刷邮件）。仅留手动dispatch。
+  schedule:
+    - cron: "*/20 * * * *"
   workflow_dispatch: {}
   # 本文件变更时自测一次（检查逻辑幂等：未断档只检查不补跑；无产物commit不会循环触发）
   push:
