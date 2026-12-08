@@ -1,0 +1,144 @@
+name: NBA Retro v127 (NEXT-PLAN-v3 B2/B3, REST6+INJ10 hybrid retro)
+# NEXT-PLAN-v3 B2/B3：v127语料(v124原样6925行＋REST6＋INJ10伤病cov69.6%)54新臂全量伪前向回溯。
+# 分片=market[ats,ou]×featset[rest,inj,restinj]＝6分片各18新臂；每分片双跑字节一致校验。
+# merge=6分片＋v124冻结基线54臂逐字携带(sha断言)→108臂；双路径结算对账零差异才推送。
+# 工作流文件放公开执行仓；checkout私有主仓（token=PRIVATE_REPO_TOKEN）；产物commit回主仓main。
+# 门产物只写 nba_govern_v3/gate_staging/gate_v127.json（研究裁定不接线生产；过门才接线Phase4）。
+# 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
+on:
+  workflow_dispatch: {}
+  push:
+    paths: ['.github/workflows/nba_retro_v127.yml']  # yml push自测触发（dispatch无actions:write权限）
+concurrency:
+  group: nba-retro-v127
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [ats, ou]
+        featset: [rest, inj, restinj]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+      - name: Run retro v127 shard (${{ matrix.market }} x ${{ matrix.featset }})
+        env:
+          RETRO_ONLY: ${{ matrix.market }}
+          RETRO_FEATSET: ${{ matrix.featset }}
+          OPENBLAS_NUM_THREADS: '2'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: python3 scripts/retro/fullback_walk_v127.py
+      - name: Double-run byte check (R2-01)
+        env:
+          RETRO_ONLY: ${{ matrix.market }}
+          RETRO_FEATSET: ${{ matrix.featset }}
+          RETRO_OUT: /tmp/v127_rerun
+          OPENBLAS_NUM_THREADS: '2'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: |
+          python3 scripts/retro/fullback_walk_v127.py
+          for f in fullback_test.json tickets_v127.json; do
+            a=$(sha256sum "data/research/nba_retro_v127/$f" | cut -d' ' -f1)
+            b=$(sha256sum "/tmp/v127_rerun/$f" | cut -d' ' -f1)
+            echo "$f run1=$a run2=$b"
+            test "$a" = "$b" || { echo "DOUBLE-RUN MISMATCH $f"; exit 1; }
+          done
+          echo "DOUBLE-RUN BYTE-IDENTICAL PASS"
+      - name: Upload shard
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro-v127-${{ matrix.market }}-${{ matrix.featset }}
+          path: |
+            data/research/nba_retro_v127/fullback_test.json
+            data/research/nba_retro_v127/tickets_v127.json
+            data/research/nba_retro_v127/audit_v127.json
+          retention-days: 14
+  merge:
+    needs: walk
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: retro-v127-*
+          path: /tmp/retro_parts
+      - name: Normalize part dirs
+        run: |
+          for mk in ats ou; do for fs in rest inj restinj; do
+            mv "/tmp/retro_parts/retro-v127-$mk-$fs" "/tmp/retro_parts/part_${mk}_${fs}"
+          done; done
+          ls /tmp/retro_parts
+      - name: Merge shards + baseline carriage + staging gates
+        env:
+          RETRO_MERGE: /tmp/retro_parts
+          RETRO_OUT: /workspace/data/research/nba_retro_v127
+        run: python3 scripts/retro/fullback_walk_v127.py
+      - name: Dual-path settlement reconcile (zero-diff required)
+        env:
+          RETRO_OUT: /workspace/data/research/nba_retro_v127
+        run: python3 scripts/retro/reconcile_v127.py
+      - name: Commit products to main repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${{ secrets.PRIVATE_REPO_TOKEN }}@github.com/Srbeibei/trae-workspace-backup.git"
+          for i in 1 2 3 4 5 6; do
+            git add data/research/nba_retro_v127/ data/research/nba_govern_v3/gate_staging/
+            if git diff --cached --quiet; then echo "no changes"; break; fi
+            git commit -m "NBA Retro v127 products: REST6+INJ10 hybrid retro (NEXT-PLAN-v3 B2/B3)"
+            if git push origin HEAD:main; then
+              echo "pushed on attempt $i"; break
+            fi
+            echo "push attempt $i failed, sync and retry"
+            git reset --soft HEAD~1
+            git stash push -u -m retroretry || true
+            git pull --rebase origin main || true
+            git stash pop || true
+            for f in $(git diff --name-only --diff-filter=U); do git checkout --theirs "$f" 2>/dev/null || true; git add "$f"; done
+            git rebase --continue 2>/dev/null || true
+            RETRO_MERGE=/tmp/retro_parts RETRO_OUT=/workspace/data/research/nba_retro_v127 python3 scripts/retro/fullback_walk_v127.py
+            RETRO_OUT=/workspace/data/research/nba_retro_v127 python3 scripts/retro/reconcile_v127.py
+            sleep 5
+          done
+          git log --oneline -2
