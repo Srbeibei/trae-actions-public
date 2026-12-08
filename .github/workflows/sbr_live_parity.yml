@@ -61,3 +61,4 @@ jobs:
             echo "::error::parity门未过 rc=$script_rc（报告已如实提交；阶段B不得投产）"
             exit "$script_rc"
           fi
+# retrigger 2026-12-08: 首轮run 48087893964 pending时被governance-monthly挤出workspace-push并发组cancelled，重触发一次性parity门（不降门）。
