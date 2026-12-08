@@ -94,3 +94,5 @@ jobs:
             sleep 5
           done
           git log --oneline -2
+# CORR-W6-RERACE-20261209：上一run 48136812059 checkout早于主仓语料推送(19:00:03Z)，
+#   Restore缺w6 manifest失败（DS_W5正常）。语料已在主仓（d5961d4b3谱系），本注记push重触发。
