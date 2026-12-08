@@ -82,3 +82,6 @@ jobs:
 
       - name: 推送（冲突union合并重试）
         run: python3 /workspace/scripts/poll/git_push_retry.py 3
+# CORR-INJURY-C1-20261209（NEXT-PLAN-v3 C1）：backfill域下限2024-10-01→2021-10-01
+#   （2021-24三季506比赛日，官方旧格式01PM已探测可达；S3缺失403=miss续扫）。
+#   本注记push触发全域缺日回补（--mode all）。脚本已在主仓d5961d4b3。
