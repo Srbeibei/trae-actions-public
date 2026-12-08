@@ -1,0 +1,63 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261208：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: SBR活体vs档案parity门（CORR-SBR-LIVE-PARITY-v1）
+
+# 阶段B投产前置门（用户2026-12-08裁定）：≥5场已结算历史场（优先2026-27/2025-26，2024-25备补）
+#   现抓line-history与data/archive/sbr_hist冻结档案比对：元数据相等＋entry子集＋
+#   活体多出entry仅允许oddsDate>T-1h＋锚前集合相等＋pick_market逐字相等＋
+#   同一MOM16函数块（build_corpus_v124.py逐字切块exec＋记块sha）双侧16值逐值差=0。
+#   产物 data/research/nba_govern_v3/parity_sbr_live_v1.json。
+#   exit 0=全过；2=parity失败/成功场数不足；3=403/429早停（部分报告照存如实记gap）。
+#   无schedule（一次性门，可dispatch重跑）。触发注记：push触发commit不得带[skip ci]。
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/sbr_live_parity.yml'
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 映射 /workspace 绝对路径（脚本硬编码约定，勿改脚本）
+        run: sudo mkdir -p /workspace && sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: parity比对（≥5场，同一MOM16函数双侧逐值差=0）
+        run: |
+          rc=0
+          python3 /workspace/scripts/audit/sbr_live_parity.py || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+      - name: 提交parity报告（无论过否，证据如实落盘）
+        run: |
+          git add -A
+          git diff --cached --quiet || git commit -m "sbr_live_parity: $(date -u +%Y%m%dT%H%M)Z 同源性比对报告 [skip ci]"
+          python3 /workspace/scripts/poll/git_push_retry.py 3
+      - name: 门裁定（非0即败，不降门）
+        run: |
+          if [ "$script_rc" != "0" ]; then
+            echo "::error::parity门未过 rc=$script_rc（报告已如实提交；阶段B不得投产）"
+            exit "$script_rc"
+          fi

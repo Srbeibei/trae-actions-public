@@ -1,0 +1,62 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261208：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: SBR活体盘口序列采集（:30，CORR-SBR-LIVE-v1）
+
+# CORR-SBR-LIVE-v1（用户2026-12-08裁定SBR本身作为活体采集源）：半小时采样窗口(now,now+48h]
+#   未开赛场line-history全序列，append-only并集（oddsDate去重保留首见，只增不改），
+#   产物 data/research/odds_ticks_sbr/{ET日期}/{gid}.json ＋ state.json（gaps/stop_reason）。
+#   渠道/机制逐字复用sbr_hist_backfill（http镜像/sleep2.5s/403,429立即全停记gap，exit3）。
+#   MOM16由前向模板消费本序列计算；投产前置parity门=sbr_live_parity.yml。
+#   只存档；不构成投注建议。触发注记：push触发commit不得带[skip ci]。
+on:
+  schedule:
+    - cron: '30 * * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/sbr_live_halfhour.yml'
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 映射 /workspace 绝对路径（脚本硬编码约定，勿改脚本）
+        run: sudo mkdir -p /workspace && sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: SBR活体采集（单轮，append-only并集；403/429即停记gap）
+        run: |
+          rc=0
+          python3 /workspace/scripts/audit/sbr_live_collector.py || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+      - name: finalize 提交（冲突稳健重试）
+        run: |
+          git add -A
+          git diff --cached --quiet || git commit -m "sbr_live: $(date -u +%Y%m%dT%H%M)Z 采样 [skip ci]"
+          python3 /workspace/scripts/poll/git_push_retry.py 3
+      - name: 早停标记（403/429）
+        if: env.script_rc == '3'
+        run: echo "::warning::SBR镜像403/429早停，state已如实记gap，下轮续采"
