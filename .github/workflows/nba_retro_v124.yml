@@ -1,0 +1,117 @@
+name: NBA Retro v124 (CORR-NBA-GOVERN-v3 governed rerun, MOM16 corpus)
+# CORR-NBA-GOVERN-v3：v124语料(v118暖身+SBR T-1h 2024-27+bigtable补洞+SBR T-1h 2021-24补洞)全量伪前向回溯。
+# 54臂=23基线训练臂(OPEN39重跑)+11公式臂(v73冻结票流键重映射,已整合进runner)+20 MOM16新臂。
+# 工作流文件放公开执行仓；checkout私有主仓（token=PRIVATE_REPO_TOKEN，与poll_2h一致）；产物commit回主仓main。
+# 公式remap已整合进fullback_walk_v124.py，无单独remap步。
+# 门产物只写 nba_govern_v3/gate_staging（研究裁定不接线生产；线上gate只由recalc_quality_v125改）。
+# 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
+on:
+  workflow_dispatch: {}
+concurrency:
+  group: nba-retro-v124
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [ats, ou]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+      - name: Run retro v124 shard (${{ matrix.market }})
+        env:
+          RETRO_ONLY: ${{ matrix.market }}
+          OPENBLAS_NUM_THREADS: '2'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: python3 scripts/retro/fullback_walk_v124.py
+      - name: Upload shard
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro-v124-${{ matrix.market }}
+          path: |
+            data/research/nba_retro_v124/fullback_test.json
+            data/research/nba_retro_v124/tickets_v124.json
+            data/research/nba_retro_v124/audit_v124.json
+          retention-days: 14
+  merge:
+    needs: walk
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: retro-v124-*
+          path: /tmp/retro_parts
+      - name: Normalize part dirs
+        run: |
+          mv /tmp/retro_parts/retro-v124-ats /tmp/retro_parts/part_ats
+          mv /tmp/retro_parts/retro-v124-ou /tmp/retro_parts/part_ou
+      - name: Merge shards + staging gates
+        env:
+          RETRO_MERGE: /tmp/retro_parts
+          RETRO_OUT: /workspace/data/research/nba_retro_v124
+        run: python3 scripts/retro/fullback_walk_v124.py
+      - name: Commit products to main repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${{ secrets.PRIVATE_REPO_TOKEN }}@github.com/Srbeibei/trae-workspace-backup.git"
+          for i in 1 2 3 4 5 6; do
+            git add data/research/nba_retro_v124/ data/research/nba_govern_v3/gate_staging/
+            if git diff --cached --quiet; then echo "no changes"; break; fi
+            git commit -m "NBA Retro v124 products: governed rerun (CORR-NBA-GOVERN-v3, MOM16)"
+            if git push origin HEAD:main; then
+              echo "pushed on attempt $i"; break
+            fi
+            echo "push attempt $i failed, sync and retry"
+            git reset --soft HEAD~1
+            git stash push -u -m retroretry || true
+            git pull --rebase origin main || true
+            git stash pop || true
+            # 冲突时产物以本地重算为准：重跑merge后重新提交
+            for f in $(git diff --name-only --diff-filter=U); do git checkout --theirs "$f" 2>/dev/null || true; git add "$f"; done
+            git rebase --continue 2>/dev/null || true
+            RETRO_MERGE=/tmp/retro_parts RETRO_OUT=/workspace/data/research/nba_retro_v124 python3 scripts/retro/fullback_walk_v124.py
+            sleep 5
+          done
+          git log --oneline -2
