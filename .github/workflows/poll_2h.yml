@@ -93,7 +93,7 @@ jobs:
 
       - name: 安装与本地一致的依赖版本（冻结可复现）
         # pandas: fb_bigtable_v19 G3血缘核验所需；requests/urllib3: 两poller与settle_poll出网所需
-        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1
 
       - name: git 提交身份（auto_poll 内部 commit 用）
         run: |
@@ -170,7 +170,7 @@ jobs:
           sudo chmod -R a+rX /root/.pyenv
 
       - name: 安装与本地一致的依赖版本（冻结可复现）
-        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1
 
       - name: git 提交身份
         run: |
@@ -231,7 +231,7 @@ jobs:
           sudo chmod -R a+rX /root/.pyenv
 
       - name: 安装与本地一致的依赖版本（冻结可复现）
-        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1
 
       - name: git 提交身份
         run: |
@@ -298,7 +298,7 @@ jobs:
 
       - name: 安装与本地一致的依赖版本（冻结可复现）
         # pandas: fb_bigtable_v19 G3血缘核验加载scripts/fb_integrate_kaggle.py所需（与本地.pylibs同版）
-        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1
 
       - name: git 提交身份（auto_poll 内部 commit 用）
         run: |
