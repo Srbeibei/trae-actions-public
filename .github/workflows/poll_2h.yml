@@ -1,3 +1,8 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
 name: 每小时轮询预测（NBA+足球，窗口(now,now+2h]）
 
 # CORR-POLL-1H2H-20261201（用户指令：每1h预测未来2h内赛事；重复赛事沿用idx重冻，最新冻结票为准）：
@@ -21,10 +26,8 @@ name: 每小时轮询预测（NBA+足球，窗口(now,now+2h]）
 #   子命令步失败（如fb_poll/settle_poll单环节rc!=0）时已完成部分产物仍上传，finalize照常合并，不再整轮丢失。
 #   另纠偏注释：settle_poll实为ledger未结算全量扫描（含陈旧积压，幂等），无6h时间窗。
 on:
-  # CORR-POLL-MIRROR-20261208：镜像copy不再schedule——真小时cron在公开执行仓trae-actions-public
-  # （其文件头声明「主仓同名workflow已禁用防双跑」，但本仓cron此前实际残留未停）。
-  # 私有仓Actions计费阻断，残留cron每小时空转失败刷邮件或与公开仓双跑。
-  # 仅留手动dispatch与本文件变更自测（与poll_watchdog镜像CORR-WATCHDOG-MIRROR-20261206同模式）。
+  schedule:
+    - cron: "0 * * * *"
   workflow_dispatch:
     inputs:
       window_hours:
@@ -71,6 +74,8 @@ jobs:
       - name: 检出仓库（predict无需G3历史，浅克隆即可）
         uses: actions/checkout@v4
         with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           fetch-depth: 1
 
       - name: Python 3.12（与本地冻结环境同 minor 版本）
@@ -137,8 +142,9 @@ jobs:
 
   settle:
     runs-on: ubuntu-latest
-    # CORR-AUTO-CLEAN-20261203：迁入nba_ticks/fb_daily/fb_forward_ingest三步（最坏600+300+300+1500s=45min）
-    timeout-minutes: 50
+    # CORR-AUTO-CLEAN-20261203：迁入nba_ticks/fb_daily/fb_forward_ingest三步
+    # CORR-DOSSIER-ENRICH-20261208：加fb_espn_ucl/fb_dossier_enrich/hourly_archive后最坏上限600+300+600+300+600+1500+600=4500s=75min
+    timeout-minutes: 75
     defaults:
       run:
         shell: bash
@@ -146,6 +152,8 @@ jobs:
       - name: 检出仓库（浅克隆即可）
         uses: actions/checkout@v4
         with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           fetch-depth: 1
 
       - name: Python 3.12（与本地冻结环境同 minor 版本）
@@ -205,6 +213,8 @@ jobs:
       - name: 检出仓库（浅克隆即可）
         uses: actions/checkout@v4
         with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           fetch-depth: 1
 
       - name: Python 3.12（与本地冻结环境同 minor 版本）
@@ -270,6 +280,8 @@ jobs:
       - name: 检出仓库（全量提交历史＋blob按需，供 pull --rebase 与 G3 血缘核验）
         uses: actions/checkout@v4
         with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           fetch-depth: 0
           filter: blob:none
 
