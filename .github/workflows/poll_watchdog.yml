@@ -97,3 +97,5 @@ jobs:
           else
             echo "manifest产物面完整"
           fi
+
+# CORR-A2-VERIFY-20261209：无活跃轮manifest分支验证触发（增量注释，零逻辑变更）
