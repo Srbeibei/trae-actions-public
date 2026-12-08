@@ -1,0 +1,142 @@
+# AN-OPEN-HIST-20261208：本文件在公开执行仓运行（公开仓Actions正常；私有主仓同名workflow
+#   因账户账单问题job无法分配，run48062651862实证）。checkout私有主仓
+#   Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。模式逐字模仿本仓sbr_hist_backfill.yml。
+name: AN真开盘价历史回补（ActionNetwork，按赛季分片）
+
+# AN-OPEN-HIST-20261208：补齐2024-25起「真开盘价」（AN book30=Open）历史缺口。
+#   渠道 https://api.actionnetwork.com/web/v2/scoreboard/nba（免key，单日date有效；
+#   本地验证20250115：11/11场含Open的spread/total开盘值）。
+#   每请求前sleep 1.6s（≥1.5s限速）；403/429立即全停（state记stop_reason，job仍提交
+#   已抓部分，可重复触发续跑）；其他瞬时错误记failed跳过。已存在日档一律跳过=断点续跑。
+#   矩阵3赛季（2024-25/2025-26/2026-27），max-parallel 2 降低聚合频率；
+#   每片≤253日×约2.5s≈11分钟，timeout 90分钟充裕。
+#   产物 data/archive/an_open_hist/{season}/{YYYYMMDD}.json.gz（原始scoreboard全量，
+#   含全部book与open字段＋逐日audit）＋state_{season}.json，append-only只增不改；
+#   audit job汇总 audit_an_open.json（逐季日期数/成功/失败/开盘spread与total场数）。
+#   诚实披露：2021-22/2022-23 AN无赔率、2023-24仅Consensus无Open，the-odds-api无key、
+#   oddsportal纯JS壳 → 2021-24三季真开盘免费渠道不可得（见audit disclosure）。
+#   只存档不入模；不构成投注建议。
+#   触发注记：push触发commit不得带[skip ci]；PAT workflow_dispatch亦可（本仓已实证可用）。
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/an_open_backfill.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: an-open-backfill-${{ matrix.season }}
+      cancel-in-progress: false
+    strategy:
+      max-parallel: 2
+      fail-fast: false
+      matrix:
+        season: ["2024-25", "2025-26", "2026-27"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓（blob按需）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - name: Python 3.12（脚本纯stdlib）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: |
+          sudo mkdir -p /workspace
+          sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 回补 ${{ matrix.season }}（断点续跑，403/429即停）
+        run: |
+          rc=0
+          python3 /workspace/scripts/audit/an_open_backfill.py --season "${{ matrix.season }}" || rc=$?
+          echo "script_rc=$rc" >> "$GITHUB_ENV"
+
+      - name: 提交新归档（append-only，只增不覆盖）
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "无新增归档"
+          else
+            git commit -m "an_open_hist: ${{ matrix.season }} 真开盘逐日归档 [skip ci]"
+          fi
+
+      - name: 推送（冲突union合并重试）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3
+
+      - name: 早停标记（403/429）
+        if: env.script_rc == '3'
+        run: echo "::warning::${{ matrix.season }} 遇403/429早停，state已保存，可重新触发续跑"
+
+  audit:
+    needs: backfill
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: an-open-audit
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓（含各分片已推送归档）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+
+      - name: Python 3.12（脚本纯stdlib）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: |
+          sudo mkdir -p /workspace
+          sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 汇总审计（逐季成功/失败/开盘场数＋2021-24不可得披露）
+        run: python3 /workspace/scripts/audit/an_open_backfill.py --audit-only
+
+      - name: 提交汇总审计
+        run: |
+          git add -A
+          if git diff --cached --quiet; then
+            echo "审计无变化"
+          else
+            git commit -m "an_open_hist: 汇总审计 audit_an_open.json [skip ci]"
+          fi
+
+      - name: 推送（冲突union合并重试）
+        run: python3 /workspace/scripts/poll/git_push_retry.py 3
