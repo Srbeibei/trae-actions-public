@@ -1,0 +1,96 @@
+name: FB Iter W6 (NEXT-PLAN-v3 B5, dossier-injury 66-feature walk)
+# NEXT-PLAN-v3 B5：W5语料32713原样＋4案卷伤病特征（h_inj_n/a_inj_n/d_inj/inj_cov）。
+# 走前=Δ1双跑（harness内置run1/run2，result＋gate＋tickets字节一致才采信）；门只写staging绝不写生产。
+# 语料raw>100MB按仓库先例gzip入库：本工作流先解压DS_W5/DS_W6并校验gz清单sha，再walk。
+# 工作流文件放公开执行仓；checkout私有主仓（token=PRIVATE_REPO_TOKEN）；产物commit回主仓main。
+# 冻结8对96格/fb_weights v16零改动；每日已结算冻结档案不在本工作流任何写路径内。
+on:
+  workflow_dispatch: {}
+  push:
+    paths: ['.github/workflows/fb_iter_w6.yml']  # yml push自测触发（dispatch无actions:write权限）
+concurrency:
+  group: fb-iter-w6
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas==3.1.1 pyarrow==26.0.1
+          python3 -c "import numpy,scipy,sklearn,pandas,pyarrow;print(numpy.__version__,scipy.__version__,sklearn.__version__,pandas.__version__,pyarrow.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+      - name: Restore datasets from gz (sha verified)
+        run: |
+          python3 - <<'PY'
+          import gzip, hashlib, json, os
+          for out, name in [('/workspace/data/research/fb_iter_w5_v1', 'dataset_fb_w5.json'),
+                            ('/workspace/data/research/fb_iter_w6_v1', 'dataset_fb_w6.json')]:
+              m = json.load(open(f'{out}/dataset_gz_manifest_v1.json'))
+              raw = f'{out}/{name}'
+              with gzip.open(raw + '.gz', 'rb') as fi, open(raw, 'wb') as fo:
+                  while True:
+                      b = fi.read(1 << 20)
+                      if not b:
+                          break
+                      fo.write(b)
+              h = hashlib.sha256(open(raw, 'rb').read()).hexdigest()
+              assert h == m['raw_sha256'], f'{name} 解压sha不符: {h}'
+              print(name, 'restored', h)
+          PY
+      - name: Run W6 walk (double-run inside harness)
+        env:
+          OPENBLAS_NUM_THREADS: '2'
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+        run: python3 data/research/fb_iter_night_v1/fb_iter_w6.py walk
+      - name: Upload products artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb-iter-w6-products
+          path: |
+            data/research/fb_iter_w6_v1/fb_test_w6.json
+            data/research/fb_iter_w6_v1/tickets_v43.json.gz
+            data/research/fb_iter_w6_v1/audit_fb_w6_walk.json
+            data/research/fb_iter_w6_v1/quality_gate_w6_staging.json
+            data/research/fb_iter_w6_v1/ledger_w6_v1.jsonl
+          retention-days: 14
+      - name: Commit products to main repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${{ secrets.PRIVATE_REPO_TOKEN }}@github.com/Srbeibei/trae-workspace-backup.git"
+          for i in 1 2 3 4 5 6; do
+            git add data/research/fb_iter_w6_v1/
+            if git diff --cached --quiet; then echo "no changes"; break; fi
+            git commit -m "FB Iter W6 products: dossier-injury walk double-run (NEXT-PLAN-v3 B5)"
+            if git push origin HEAD:main; then
+              echo "pushed on attempt $i"; break
+            fi
+            echo "push attempt $i failed, sync and retry"
+            git reset --soft HEAD~1
+            git stash push -u -m fbw6retry || true
+            git pull --rebase origin main || true
+            git stash pop || true
+            for f in $(git diff --name-only --diff-filter=U); do git checkout --theirs "$f" 2>/dev/null || true; git add "$f"; done
+            git rebase --continue 2>/dev/null || true
+            sleep 5
+          done
+          git log --oneline -2
