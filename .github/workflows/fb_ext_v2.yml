@@ -13,6 +13,10 @@ name: fb_ext_v2
 # 并发组独立fb-ext-v2（不占workspace-push，避免阻塞生产小时轮询）；commit回main用rebase重试。
 on:
   workflow_dispatch:
+  # yml push自测触发（仓库先例v127）：本yml自身变更即触发；并发组fb-ext-v2防双跑。
+  push:
+    paths:
+      - ".github/workflows/fb_ext_v2.yml"
 
 permissions:
   contents: write
