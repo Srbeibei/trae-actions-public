@@ -1,0 +1,198 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261209：本文件在公开执行仓Srbeibei/trae-actions-public运行
+#   （公开仓Actions免费无限分钟），checkout私有主仓Srbeibei/trae-workspace-backup
+#   （token=PRIVATE_REPO_TOKEN secret），数据照旧commit回私有主仓main；主仓永不公开。
+#   主仓同名workflow已禁用防双跑；本文件与公开仓逐字一致（镜像护栏CORR-SYNC-GUARD-20261209）。
+name: fb_ext_v2
+
+# S2足球数据入模（规格=data/research/s2_data_v1/predeclare_s2.json fb_ext_v2节）：
+# 59维（37旧＋PROC16＋LINEUP6）语料24996场×3Δ{1,2,4}，自2021全量重走前（非拼接）。
+# 语料构建已在沙箱双跑字节一致（dataset gzip入库）；本workflow只做 走前双跑→recon→staging→report。
+# 走前/recon计算只需dataset＋master_ext_view＋tickets＋predeclare；
+# 但check_locks全量校验输入sha→须先还原被锁的拆分parquet与ext_v1 dataset（gz），见Reconstruct步骤。
+# 产物无时间戳；绝不写生产门（quality_gate_v119/model_registry_filter零改动）。
+# 并发组独立fb-ext-v2（不占workspace-push，避免阻塞生产小时轮询）；commit回main用rebase重试。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fb-ext-v2
+  cancel-in-progress: false
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓（数据＋脚本）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps (versions pinned to sandbox)
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas==3.1.1 pyarrow==26.0.1
+
+      - name: Symlink workspace root
+        run: sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+
+      - name: Reconstruct locked inputs (split parquet + ext_v1 dataset gz, sha verify vs predeclare)
+        run: |
+          python3 - <<'PY'
+          import gzip, hashlib, json, glob, os
+          pre = json.load(open("data/research/s2_data_v1/predeclare_s2.json", encoding="utf-8"))
+          locks = pre["input_sha256_locks"]
+          def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
+          # 1) >100MB拆分parquet：cat分片逐字节还原（仓库先例）
+          p = "data/football/odds_movements/odds_ah.parquet"
+          if not os.path.exists(p):
+              parts = sorted(glob.glob("data/football/odds_movements/gh_split_parts/odds_ah.parquet.part-*"))
+              assert parts, "缺少odds_ah拆分分片"
+              with open(p, "wb") as f:
+                  for q in parts: f.write(open(q, "rb").read())
+          assert sha(p) == locks["/workspace/" + p], "odds_ah.parquet还原sha不符"
+          print("odds_ah.parquet还原OK", os.path.getsize(p))
+          # 2) ext_v1 dataset：gz解压（gitignore原文件，仓库先例），双sha校验
+          d = "data/research/fb_ext_2021_v1"
+          man = json.load(open(f"{d}/dataset_gz_manifest_v1.json", encoding="utf-8"))
+          raw = gzip.open(f"{d}/dataset_fb_ext_v1.json.gz", "rb").read()
+          h = hashlib.sha256(raw).hexdigest()
+          assert h == man["raw_sha256"] == locks[f"/workspace/{d}/dataset_fb_ext_v1.json"], "ext_v1 dataset sha不符"
+          with open(f"{d}/dataset_fb_ext_v1.json", "wb") as f: f.write(raw)
+          print("dataset_fb_ext_v1.json解压OK", len(raw), h)
+          PY
+
+      - name: Decompress dataset gz (sha256 verify)
+        run: |
+          python3 - <<'PY'
+          import gzip, hashlib, json, os
+          d = "data/research/fb_ext_v2"
+          man = json.load(open(f"{d}/dataset_gz_manifest_v2.json"))
+          raw = gzip.open(f"{d}/dataset_fb_ext_v2.json.gz", "rb").read()
+          h = hashlib.sha256(raw).hexdigest()
+          assert h == man["raw_sha256"], f"dataset解压sha不符: {h}"
+          with open(f"{d}/dataset_fb_ext_v2.json", "wb") as f:
+              f.write(raw)
+          print("dataset解压OK", len(raw), h)
+          PY
+
+      - name: Full walk-forward double run (from 2021, 59 features)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_ext_v2.py walk > data/research/fb_ext_v2/walk_run.log 2>&1
+          rc=$?
+          tail -n 40 data/research/fb_ext_v2/walk_run.log
+          exit $rc
+
+      - name: Dual-path reconciliation (48 cells)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_ext_v2.py recon > data/research/fb_ext_v2/recon_run.log 2>&1
+          rc=$?
+          tail -n 20 data/research/fb_ext_v2/recon_run.log
+          exit $rc
+
+      - name: Gate staging (no production write)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_ext_v2.py staging > data/research/fb_ext_v2/staging_run.log 2>&1
+          rc=$?
+          tail -n 10 data/research/fb_ext_v2/staging_run.log
+          exit $rc
+
+      - name: Report (acceptance F1-F8)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_ext_v2.py report > data/research/fb_ext_v2/report_run.log 2>&1
+          rc=$?
+          tail -n 20 data/research/fb_ext_v2/report_run.log
+          exit $rc
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb-ext-v2-results
+          path: |
+            data/research/fb_ext_v2/fb_test_ext_v2.json
+            data/research/fb_ext_v2/audit_fb_ext_v2_walk.json
+            data/research/fb_ext_v2/tickets_v43.json.gz
+            data/research/fb_ext_v2/match_index_v43.json
+            data/research/fb_ext_v2/recon_check_ext_v2.json
+            data/research/fb_ext_v2/quality_gate_fb_ext_staging_v2.json
+            data/research/fb_ext_v2/report_ext_v2.json
+            data/research/fb_ext_v2/report_ext_v2.html
+            data/research/fb_ext_v2/*_run.log
+          retention-days: 14
+
+      - name: Commit results back (selective staging, no production files)
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/research/fb_ext_v2/fb_test_ext_v2.json \
+                  data/research/fb_ext_v2/audit_fb_ext_v2_walk.json \
+                  data/research/fb_ext_v2/tickets_v43.json.gz \
+                  data/research/fb_ext_v2/match_index_v43.json \
+                  data/research/fb_ext_v2/recon_check_ext_v2.json \
+                  data/research/fb_ext_v2/quality_gate_fb_ext_staging_v2.json \
+                  data/research/fb_ext_v2/quality_gate_fb_v43_disclosure_ext_v2.json \
+                  data/research/fb_ext_v2/report_ext_v2.json \
+                  data/research/fb_ext_v2/report_ext_v2.html \
+                  data/research/fb_ext_v2/ledger_ext_v2.jsonl \
+                  data/research/fb_ext_v2/walk_run.log \
+                  data/research/fb_ext_v2/recon_run.log \
+                  data/research/fb_ext_v2/staging_run.log \
+                  data/research/fb_ext_v2/report_run.log
+          git commit -m "fb_ext_v2: CI full walk-forward double run + recon48 + staging + report (59d, from 2021)"
+          for i in 1 2 3 4 5; do
+            git fetch --depth=50 origin main
+            if git rebase origin/main && git push origin HEAD:main; then exit 0; fi
+            echo "push/rebase 失败，第 $i 次重试"
+            if [ -f .git/rebase-merge/head-name ] || [ -f .git/rebase-apply/head-name ]; then
+              for f in $(git diff --name-only --diff-filter=U); do
+                if [ "$f" = "data/research/fb_ext_v2/ledger_ext_v2.jsonl" ]; then
+                  git show ":2:$f" > /tmp/led_a 2>/dev/null || true
+                  git show ":3:$f" > /tmp/led_b 2>/dev/null || true
+                  python3 - "$f" <<'PY'
+          import sys, json
+          p = sys.argv[1]
+          seen, objs = set(), []
+          for src in ("/tmp/led_a", "/tmp/led_b"):
+              try:
+                  ls = open(src, encoding="utf-8").read().splitlines()
+              except FileNotFoundError:
+                  continue
+              for l in ls:
+                  if not l.strip():
+                      continue
+                  o = json.loads(l)
+                  k = json.dumps(o, sort_keys=True, ensure_ascii=False)
+                  if k not in seen:
+                      seen.add(k); objs.append(o)
+          objs.sort(key=lambda o: o.get("seq", 0))
+          with open(p, "w", encoding="utf-8") as fh:
+              for o in objs:
+                  fh.write(json.dumps(o, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
+          PY
+                  git add "$f"
+                else
+                  git checkout --ours -- "$f" && git add "$f"
+                fi
+              done
+              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
+            fi
+            sleep 5
+          done
+          echo "push 五次均失败（产物已上传artifact fb-ext-v2-results，可人工恢复）"
+          exit 1
