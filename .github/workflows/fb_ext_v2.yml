@@ -93,34 +93,26 @@ jobs:
       - name: Full walk-forward double run (from 2021, 59 features)
         run: |
           set -o pipefail
-          python3 scripts/fb_ext_v2.py walk > data/research/fb_ext_v2/walk_run.log 2>&1
-          rc=$?
+          python3 scripts/fb_ext_v2.py walk > data/research/fb_ext_v2/walk_run.log 2>&1 || { tail -n 40 data/research/fb_ext_v2/walk_run.log; exit 1; }
           tail -n 40 data/research/fb_ext_v2/walk_run.log
-          exit $rc
 
       - name: Dual-path reconciliation (48 cells)
         run: |
           set -o pipefail
-          python3 scripts/fb_ext_v2.py recon > data/research/fb_ext_v2/recon_run.log 2>&1
-          rc=$?
+          python3 scripts/fb_ext_v2.py recon > data/research/fb_ext_v2/recon_run.log 2>&1 || { tail -n 40 data/research/fb_ext_v2/recon_run.log; exit 1; }
           tail -n 20 data/research/fb_ext_v2/recon_run.log
-          exit $rc
 
       - name: Gate staging (no production write)
         run: |
           set -o pipefail
-          python3 scripts/fb_ext_v2.py staging > data/research/fb_ext_v2/staging_run.log 2>&1
-          rc=$?
+          python3 scripts/fb_ext_v2.py staging > data/research/fb_ext_v2/staging_run.log 2>&1 || { tail -n 40 data/research/fb_ext_v2/staging_run.log; exit 1; }
           tail -n 10 data/research/fb_ext_v2/staging_run.log
-          exit $rc
 
       - name: Report (acceptance F1-F8)
         run: |
           set -o pipefail
-          python3 scripts/fb_ext_v2.py report > data/research/fb_ext_v2/report_run.log 2>&1
-          rc=$?
+          python3 scripts/fb_ext_v2.py report > data/research/fb_ext_v2/report_run.log 2>&1 || { tail -n 40 data/research/fb_ext_v2/report_run.log; exit 1; }
           tail -n 20 data/research/fb_ext_v2/report_run.log
-          exit $rc
 
       - name: Upload artifacts
         if: always()
@@ -134,8 +126,10 @@ jobs:
             data/research/fb_ext_v2/match_index_v43.json
             data/research/fb_ext_v2/recon_check_ext_v2.json
             data/research/fb_ext_v2/quality_gate_fb_ext_staging_v2.json
+            data/research/fb_ext_v2/quality_gate_fb_v43_disclosure_ext_v2.json
             data/research/fb_ext_v2/report_ext_v2.json
             data/research/fb_ext_v2/report_ext_v2.html
+            data/research/fb_ext_v2/ledger_ext_v2.jsonl
             data/research/fb_ext_v2/*_run.log
           retention-days: 14
 
