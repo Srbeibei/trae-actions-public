@@ -142,3 +142,4 @@ jobs:
             sleep 5
           done
           git log --oneline -2
+# CORR-NBA-V128-ADDENDUM-01 trigger: merge carries _rest from v127 frozen artifacts (cross-runner MLP nondeterminism); rest shards = reproducibility probe
