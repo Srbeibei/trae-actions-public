@@ -4,6 +4,8 @@
 #   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
 #   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
 name: NBA伤病PDF缺日回补＋归档（官方免费渠道）
+# CORR-A3-20261209：清理死触发面——scripts/**路径在公开仓不存在（脚本在私有主仓），
+#   push触发仅保留本yml自身＋schedule＋dispatch；18禁用workflow留谱系不动。
 
 # CORR-INJURY-ARCHIVE-20261203：NBA伤病集中归档。
 #   collect：injury_cache PDF→archive/pdf＋pdftotext解析→parsed/{date}.json＋predict_*快照→espn/*.json.gz；
@@ -23,8 +25,6 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/nba_injury_backfill.yml"
-      - "scripts/archive/nba_injury_archive.py"
-      - "scripts/audit/nba_hist_fetch.py"
 
 permissions:
   contents: write
