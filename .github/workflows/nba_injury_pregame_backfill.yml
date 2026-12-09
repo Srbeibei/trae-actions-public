@@ -89,7 +89,7 @@ jobs:
           fi
 
       - name: 推送（冲突union合并重试）
-        run: python3 /workspace/scripts/poll/git_push_retry.py 3
+        run: python3 /workspace/scripts/poll/git_push_retry.py 6
 
       - name: 早停标记（403/429）
         if: env.script_rc == '3'
@@ -102,3 +102,5 @@ jobs:
 #   （每日补抓09AM晨间版，version_et归一09_00AM，orig_suffix保留原后缀）；
 #   新格式晨间网格扩09/10/11AM共14锚。S3缺失对象403 AccessDenied=miss续扫
 #   （季前赛日无报告=正常缺口），429/其他403才早停。脚本已在主仓d5961d4b3。
+# CORR-A3-20261209：push重试3→6——27分片并发＋:37 sbr_live/:47 finalize撞车致ref-lock竞态，
+#   3次~25s窗口不足（19:10Z 2024-11/00:37Z 2024-10实测）；6次~3min窗口＋抖动收敛。归档本体已全量在库。
