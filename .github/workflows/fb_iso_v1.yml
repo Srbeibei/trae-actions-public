@@ -1,0 +1,201 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261209：本文件在公开执行仓Srbeibei/trae-actions-public运行
+#   （公开仓Actions免费无限分钟），checkout私有主仓Srbeibei/trae-workspace-backup
+#   （token=PRIVATE_REPO_TOKEN secret），数据照旧commit回私有主仓main；主仓永不公开。
+#   主仓同名workflow已禁用防双跑；本文件与公开仓逐字一致（镜像护栏CORR-SYNC-GUARD-20261209）。
+name: fb_iso_v1
+
+# S3c-B isotonic扩展窗重校准（规格=data/research/fb_ens_v1/predeclare_ens_v1.json partB）：
+# monkey-patch w9.run_class尾分割 itr=tr[:-K]/iva=tr[-K:]；K∈{300,600,900}（FB_ISO_K）。
+# 3并行job（iso300对照/iso600/iso900），各：ext gz解压验双sha→smoke→walk全3Δ双跑→
+# control（仅K300：vs full59 tickets逐mid 1e-12）→recon48（Δ1 t60）→staging（production_write=False）。
+# race/report只本地跑（3K产物pull后；每K族8主检验BH-FDR）。块资格网格len(tr)>=900不变。
+# 混杂披露：扩校准窗同时缩训练窗＋sig同用iva→K效应=总效应。产物无时间戳；绝不写生产门。
+# 并发组独立fb-iso-v1（不占workspace-push）；commit回main用rebase重试，共享ledger按union-merge。
+on:
+  workflow_dispatch:
+  # yml push自测触发（仓库先例v127）：本yml自身变更即触发；并发组防双跑。
+  push:
+    paths:
+      - ".github/workflows/fb_iso_v1.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fb-iso-v1
+  cancel-in-progress: true
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [300, 600, 900]
+    name: iso${{ matrix.k }}
+    env:
+      FB_ISO_K: ${{ matrix.k }}
+      D: data/research/fb_iso_v1/iso${{ matrix.k }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓（数据＋脚本）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps (versions pinned to sandbox)
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas==3.1.1 pyarrow==26.0.1
+
+      - name: Symlink workspace root
+        run: sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+
+      - name: Resolve ext_v2 gz and verify byte-identical vs committed manifest
+        run: |
+          python3 - <<'PY'
+          import json, hashlib, subprocess, gzip
+          d = "data/research/fb_ext_v2"
+          committed = json.loads(subprocess.check_output(["git", "show", f"HEAD:{d}/dataset_gz_manifest_v2.json"]))
+          def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
+          assert sha(f"{d}/dataset_fb_ext_v2.json.gz") == committed["gz_sha256"], "committed gz与manifest不符"
+          raw = gzip.open(f"{d}/dataset_fb_ext_v2.json.gz", "rb").read()
+          assert hashlib.sha256(raw).hexdigest() == committed["raw_sha256"], "gz解压raw与manifest不符"
+          with open(f"{d}/dataset_fb_ext_v2.json", "wb") as f:
+              f.write(raw)
+          ba = json.load(open(f"{d}/audit_fb_ext_v2_build.json"))
+          assert committed["raw_sha256"] == ba["dataset_sha256"], "manifest与ext build audit不符"
+          pre = json.load(open("data/research/fb_ens_v1/predeclare_ens_v1.json"))
+          for p in (f"{d}/dataset_fb_ext_v2.json.gz", f"{d}/dataset_gz_manifest_v2.json",
+                    f"{d}/tickets_v43.json.gz", "data/research/fb_ext_2021_v1/master_ext_view.jsonl"):
+              assert sha(p) == pre["input_sha256_locks"][p], f"预声明锁不符: {p}"
+          print("ext_v2 gz解压＋双sha＋build audit＋预声明锁一致 PASS", len(raw))
+          PY
+
+      - name: Smoke (first 2 blocks per delta x market, K=${{ matrix.k }})
+        run: |
+          set -o pipefail
+          mkdir -p "$D"
+          python3 scripts/fb_iso_v1.py smoke > "$D/smoke_run.log" 2>&1 || { tail -n 40 "$D/smoke_run.log"; exit 1; }
+          tail -n 10 "$D/smoke_run.log"
+
+      - name: Full walk-forward double run (full59 x 3Delta, K=${{ matrix.k }})
+        run: |
+          set -o pipefail
+          python3 scripts/fb_iso_v1.py walk > "$D/walk_run.log" 2>&1 || { tail -n 40 "$D/walk_run.log"; exit 1; }
+          tail -n 40 "$D/walk_run.log"
+
+      - name: Control parity vs full59 tickets (K300 only, 1e-12)
+        if: matrix.k == 300
+        run: |
+          set -o pipefail
+          python3 scripts/fb_iso_v1.py control > "$D/control_run.log" 2>&1 || { tail -n 40 "$D/control_run.log"; exit 1; }
+          tail -n 10 "$D/control_run.log"
+
+      - name: Dual-path reconciliation (48 cells, Delta1 t60)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_iso_v1.py recon > "$D/recon_run.log" 2>&1 || { tail -n 40 "$D/recon_run.log"; exit 1; }
+          tail -n 20 "$D/recon_run.log"
+
+      - name: Gate staging (no production write)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_iso_v1.py staging > "$D/staging_run.log" 2>&1 || { tail -n 40 "$D/staging_run.log"; exit 1; }
+          tail -n 10 "$D/staging_run.log"
+
+      - name: Upload results artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb-iso-results-${{ matrix.k }}
+          path: |
+            ${{ env.D }}/fb_test_iso${{ matrix.k }}.json
+            ${{ env.D }}/fb_test_iso${{ matrix.k }}_smoke.json
+            ${{ env.D }}/audit_walk.json
+            ${{ env.D }}/audit_walk_smoke.json
+            ${{ env.D }}/audit_iso_patch.json
+            ${{ env.D }}/audit_iso_patch_smoke.json
+            ${{ env.D }}/tickets_v43.json.gz
+            ${{ env.D }}/match_index_v43.json
+            ${{ env.D }}/control_parity.json
+            ${{ env.D }}/recon.json
+            ${{ env.D }}/staging.json
+            ${{ env.D }}/quality_gate_fb_v43_disclosure.json
+            ${{ env.D }}/*_run.log
+            data/research/fb_iso_v1/ledger_iso_v1.jsonl
+          retention-days: 14
+
+      - name: Commit results back (selective staging, no production files)
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "$D/fb_test_iso${{ matrix.k }}.json" \
+                  "$D/fb_test_iso${{ matrix.k }}_smoke.json" \
+                  "$D/audit_walk.json" \
+                  "$D/audit_walk_smoke.json" \
+                  "$D/audit_iso_patch.json" \
+                  "$D/audit_iso_patch_smoke.json" \
+                  "$D/tickets_v43.json.gz" \
+                  "$D/match_index_v43.json" \
+                  "$D/recon.json" \
+                  "$D/staging.json" \
+                  "$D/quality_gate_fb_v43_disclosure.json" \
+                  "$D/smoke_run.log" \
+                  "$D/walk_run.log" \
+                  "$D/recon_run.log" \
+                  "$D/staging_run.log" \
+                  data/research/fb_iso_v1/ledger_iso_v1.jsonl
+          if [ "${{ matrix.k }}" = "300" ]; then
+            git add "$D/control_parity.json" "$D/control_run.log"
+          fi
+          git commit -m "fb_iso_v1[iso${{ matrix.k }}]: CI smoke + walk double + recon48 + staging (research, no prod write)"
+          for i in 1 2 3 4 5; do
+            git fetch --depth=50 origin main
+            if git rebase origin/main && git push origin HEAD:main; then exit 0; fi
+            echo "push/rebase 失败，第 $i 次重试"
+            if [ -f .git/rebase-merge/head-name ] || [ -f .git/rebase-apply/head-name ]; then
+              for f in $(git diff --name-only --diff-filter=U); do
+                if [ "$f" = "data/research/fb_iso_v1/ledger_iso_v1.jsonl" ]; then
+                  git show ":2:$f" > /tmp/led_a 2>/dev/null || true
+                  git show ":3:$f" > /tmp/led_b 2>/dev/null || true
+                  python3 - "$f" <<'PY'
+          import sys, json
+          p = sys.argv[1]
+          seen, objs = set(), []
+          for src in ("/tmp/led_a", "/tmp/led_b"):
+              try:
+                  ls = open(src, encoding="utf-8").read().splitlines()
+              except FileNotFoundError:
+                  continue
+              for l in ls:
+                  if not l.strip():
+                      continue
+                  o = json.loads(l)
+                  k = json.dumps(o, sort_keys=True, ensure_ascii=False)
+                  if k not in seen:
+                      seen.add(k); objs.append(o)
+          objs.sort(key=lambda o: (o.get("seq", 0), o.get("mode", ""), str(o.get("K"))))
+          with open(p, "w", encoding="utf-8") as fh:
+              for o in objs:
+                  fh.write(json.dumps(o, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
+          PY
+                  git add "$f"
+                else
+                  git checkout --ours -- "$f" && git add "$f"
+                fi
+              done
+              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
+            fi
+            sleep 5
+          done
+          echo "push 五次均失败（产物已上传artifact fb-iso-results-${{ matrix.k }}，可人工恢复）"
+          exit 1
