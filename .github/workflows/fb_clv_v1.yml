@@ -1,0 +1,173 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261209：本文件在公开执行仓Srbeibei/trae-actions-public运行
+#   （公开仓Actions免费无限分钟），checkout私有主仓Srbeibei/trae-workspace-backup
+#   （token=PRIVATE_REPO_TOKEN secret），数据照旧commit回私有主仓main；主仓永不公开。
+#   主仓同名workflow已禁用防双跑；本文件与公开仓逐字一致（镜像护栏CORR-SYNC-GUARD-20261209）。
+name: fb_clv_v1
+
+# S3b CLV辅助目标消融（规格=data/research/fb_clv_v1/predeclare_clv_v1.json）：
+# procclv=proc53＋clv_pred_ah/ou（55维）投影自vnext proc语料24996场×3Δ{1,2,4}。
+# labels/build只本地（需parquet）；CI单job：gz解压验双sha＋与committed manifest字节一致→smoke→walk→recon48→staging。
+# race/report只本地跑（产物pull后）。产物无时间戳；绝不写生产门（production_write=False）。
+# 并发组独立fb-clv-v1（不占workspace-push）；commit回main用rebase重试，共享ledger按union-merge。
+on:
+  workflow_dispatch:
+  # yml push自测触发（仓库先例v127）：本yml自身变更即触发；并发组防双跑。
+  push:
+    paths:
+      - ".github/workflows/fb_clv_v1.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fb-clv-v1
+  cancel-in-progress: false
+
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓（数据＋脚本）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps (versions pinned to sandbox)
+        run: python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas==3.1.1 pyarrow==26.0.1
+
+      - name: Symlink workspace root
+        run: sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+
+      - name: Resolve procclv gz and verify byte-identical vs committed manifest
+        run: |
+          python3 - <<'PY'
+          import json, hashlib, subprocess, gzip, os
+          d = "data/research/fb_clv_v1/procclv"
+          committed = json.loads(subprocess.check_output(["git", "show", f"HEAD:{d}/dataset_gz_manifest.json"]))
+          def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
+          assert sha(f"{d}/dataset_fb_clv_procclv.json.gz") == committed["gz_sha256"], "committed gz与manifest不符"
+          raw = gzip.open(f"{d}/dataset_fb_clv_procclv.json.gz", "rb").read()
+          assert hashlib.sha256(raw).hexdigest() == committed["raw_sha256"], "gz解压raw与manifest不符"
+          with open(f"{d}/dataset_fb_clv_procclv.json", "wb") as f:
+              f.write(raw)
+          ba = json.load(open(f"{d}/audit_build.json"))
+          assert committed["raw_sha256"] == ba["dataset_sha256"], "manifest与build audit不符"
+          print("procclv gz解压＋双sha＋build audit一致 PASS", len(raw))
+          PY
+
+      - name: Smoke (first 2 blocks per delta x market)
+        run: |
+          set -o pipefail
+          mkdir -p data/research/fb_clv_v1/procclv
+          python3 scripts/fb_clv_v1.py smoke > data/research/fb_clv_v1/procclv/smoke_run.log 2>&1 || { tail -n 40 data/research/fb_clv_v1/procclv/smoke_run.log; exit 1; }
+          tail -n 10 data/research/fb_clv_v1/procclv/smoke_run.log
+
+      - name: Full walk-forward double run (procclv 55 features)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_clv_v1.py walk > data/research/fb_clv_v1/procclv/walk_run.log 2>&1 || { tail -n 40 data/research/fb_clv_v1/procclv/walk_run.log; exit 1; }
+          tail -n 40 data/research/fb_clv_v1/procclv/walk_run.log
+
+      - name: Dual-path reconciliation (48 cells)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_clv_v1.py recon > data/research/fb_clv_v1/procclv/recon_run.log 2>&1 || { tail -n 40 data/research/fb_clv_v1/procclv/recon_run.log; exit 1; }
+          tail -n 20 data/research/fb_clv_v1/procclv/recon_run.log
+
+      - name: Gate staging (no production write)
+        run: |
+          set -o pipefail
+          python3 scripts/fb_clv_v1.py staging > data/research/fb_clv_v1/procclv/staging_run.log 2>&1 || { tail -n 40 data/research/fb_clv_v1/procclv/staging_run.log; exit 1; }
+          tail -n 10 data/research/fb_clv_v1/procclv/staging_run.log
+
+      - name: Upload results artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb-clv-procclv-results
+          path: |
+            data/research/fb_clv_v1/procclv/fb_test_clv_procclv.json
+            data/research/fb_clv_v1/procclv/fb_test_clv_procclv_smoke.json
+            data/research/fb_clv_v1/procclv/audit_walk.json
+            data/research/fb_clv_v1/procclv/audit_walk_smoke.json
+            data/research/fb_clv_v1/procclv/tickets_v43.json.gz
+            data/research/fb_clv_v1/procclv/match_index_v43.json
+            data/research/fb_clv_v1/procclv/recon.json
+            data/research/fb_clv_v1/procclv/staging.json
+            data/research/fb_clv_v1/procclv/quality_gate_fb_v43_disclosure.json
+            data/research/fb_clv_v1/procclv/*_run.log
+            data/research/fb_clv_v1/ledger_clv_v1.jsonl
+          retention-days: 14
+
+      - name: Commit results back (selective staging, no production files)
+        if: success()
+        run: |
+          D=data/research/fb_clv_v1/procclv
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add $D/fb_test_clv_procclv.json \
+                  $D/fb_test_clv_procclv_smoke.json \
+                  $D/audit_walk.json \
+                  $D/audit_walk_smoke.json \
+                  $D/tickets_v43.json.gz \
+                  $D/match_index_v43.json \
+                  $D/recon.json \
+                  $D/staging.json \
+                  $D/quality_gate_fb_v43_disclosure.json \
+                  $D/smoke_run.log \
+                  $D/walk_run.log \
+                  $D/recon_run.log \
+                  $D/staging_run.log \
+                  data/research/fb_clv_v1/ledger_clv_v1.jsonl
+          git commit -m "fb_clv_v1[procclv]: CI smoke + walk-forward double run + recon48 + staging (research, no prod write)"
+          for i in 1 2 3 4 5; do
+            git fetch --depth=50 origin main
+            if git rebase origin/main && git push origin HEAD:main; then exit 0; fi
+            echo "push/rebase 失败，第 $i 次重试"
+            if [ -f .git/rebase-merge/head-name ] || [ -f .git/rebase-apply/head-name ]; then
+              for f in $(git diff --name-only --diff-filter=U); do
+                if [ "$f" = "data/research/fb_clv_v1/ledger_clv_v1.jsonl" ]; then
+                  git show ":2:$f" > /tmp/led_a 2>/dev/null || true
+                  git show ":3:$f" > /tmp/led_b 2>/dev/null || true
+                  python3 - "$f" <<'PY'
+          import sys, json
+          p = sys.argv[1]
+          seen, objs = set(), []
+          for src in ("/tmp/led_a", "/tmp/led_b"):
+              try:
+                  ls = open(src, encoding="utf-8").read().splitlines()
+              except FileNotFoundError:
+                  continue
+              for l in ls:
+                  if not l.strip():
+                      continue
+                  o = json.loads(l)
+                  k = json.dumps(o, sort_keys=True, ensure_ascii=False)
+                  if k not in seen:
+                      seen.add(k); objs.append(o)
+          objs.sort(key=lambda o: (o.get("seq", 0), o.get("mode", "")))
+          with open(p, "w", encoding="utf-8") as fh:
+              for o in objs:
+                  fh.write(json.dumps(o, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
+          PY
+                  git add "$f"
+                else
+                  git checkout --ours -- "$f" && git add "$f"
+                fi
+              done
+              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
+            fi
+            sleep 5
+          done
+          echo "push 五次均失败（产物已上传artifact fb-clv-procclv-results，可人工恢复）"
+          exit 1
