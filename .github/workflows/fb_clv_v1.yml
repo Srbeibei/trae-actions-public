@@ -21,7 +21,9 @@ permissions:
 
 concurrency:
   group: fb-clv-v1
-  cancel-in-progress: false
+  # 20261210重触发：recon/staging/race修复（主仓195c7aeec）后push自触发新run，
+  # 由Actions并发组自动取消checkout旧代码的在跑run（令牌无actions写权限，无法API cancel）。
+  cancel-in-progress: true
 
 jobs:
   walk:
