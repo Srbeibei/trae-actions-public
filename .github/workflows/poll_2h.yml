@@ -352,3 +352,4 @@ jobs:
           # CORR-FINALIZE-PUSH-20261203：冲突不再abort即弃产物——union合并重试（append-only只增不删）
           python3 /workspace/scripts/poll/git_push_retry.py 3
 # CORR-MOM16-TUPLEFIX-VERIFY-20261209: 触发push自测轮验证forward元组修复＋v127门61对首批出票（增量注释, 公开仓其余设置零改动）
+# CORR-GATE3D-OFFCOLS-VERIFY-20261209: 触发验证轮确认大表面外票配平修复(finalize)＋影子网格/features双修复端到端（增量注释, 公开仓其余设置零改动）
