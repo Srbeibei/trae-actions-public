@@ -138,9 +138,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          # CORR-EXT-COMMIT-QUOTEPATH-20261210：core.quotepath默认true把中文冲突路径转义成\344\274...
-          # →pathspec不匹配→checkout --ours失败→rebase abort→两次run均commit步败。关quotepath＋-z安全读。
-          git config core.quotepath false
           git add data/research/fb_ext_v2/fb_test_ext_v2.json \
                   data/research/fb_ext_v2/audit_fb_ext_v2_walk.json \
                   data/research/fb_ext_v2/tickets_v43.json.gz \
@@ -155,45 +152,9 @@ jobs:
                   data/research/fb_ext_v2/recon_run.log \
                   data/research/fb_ext_v2/staging_run.log \
                   data/research/fb_ext_v2/report_run.log
-          git commit -m "fb_ext_v2: CI full walk-forward double run + recon48 + staging + report (59d, from 2021)"
-          for i in 1 2 3 4 5; do
-            git fetch --depth=50 origin main
-            if git rebase origin/main && git push origin HEAD:main; then exit 0; fi
-            echo "push/rebase 失败，第 $i 次重试"
-            if [ -f .git/rebase-merge/head-name ] || [ -f .git/rebase-apply/head-name ]; then
-              while IFS= read -r -d '' f; do
-                if [ "$f" = "data/research/fb_ext_v2/ledger_ext_v2.jsonl" ]; then
-                  git show ":2:$f" > /tmp/led_a 2>/dev/null || true
-                  git show ":3:$f" > /tmp/led_b 2>/dev/null || true
-                  python3 - "$f" <<'PY'
-          import sys, json
-          p = sys.argv[1]
-          seen, objs = set(), []
-          for src in ("/tmp/led_a", "/tmp/led_b"):
-              try:
-                  ls = open(src, encoding="utf-8").read().splitlines()
-              except FileNotFoundError:
-                  continue
-              for l in ls:
-                  if not l.strip():
-                      continue
-                  o = json.loads(l)
-                  k = json.dumps(o, sort_keys=True, ensure_ascii=False)
-                  if k not in seen:
-                      seen.add(k); objs.append(o)
-          objs.sort(key=lambda o: o.get("seq", 0))
-          with open(p, "w", encoding="utf-8") as fh:
-              for o in objs:
-                  fh.write(json.dumps(o, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
-          PY
-                  git add "$f"
-                else
-                  git checkout --ours -- "$f" && git add "$f"
-                fi
-              done < <(git diff --name-only --diff-filter=U -z)
-              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
-            fi
-            sleep 5
-          done
-          echo "push 五次均失败（产物已上传artifact fb-ext-v2-results，可人工恢复）"
-          exit 1
+          git diff --cached --quiet || git commit -m "fb_ext_v2: CI full walk-forward double run + recon48 + staging + report (59d, from 2021)"
+          # CORR-SHALLOW-PUSH-20261211：根治depth=50浅克隆陷阱（run 48598713147全PASS仅push败实证）：
+          # run期间main前进>50 commit时 fetch --depth=50 丢merge-base→add/add冲突风暴→abort exit1。
+          # 改交 scripts/poll/git_push_retry.py：plain fetch（无--depth，保留checkout graft只取
+          # run期间新commit）＋retry8退避后刷新＋jsonl union/派生取本地/REGEN再生红线。
+          python3 scripts/poll/git_push_retry.py
