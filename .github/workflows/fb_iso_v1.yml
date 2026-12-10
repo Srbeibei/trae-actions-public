@@ -11,6 +11,7 @@ name: fb_iso_v1
 # race/report只本地跑（3K产物pull后；每K族8主检验BH-FDR）。块资格网格len(tr)>=900不变。
 # 混杂披露：扩校准窗同时缩训练窗＋sig同用iva→K效应=总效应。产物无时间戳；绝不写生产门。
 # 并发组独立fb-iso-v1（不占workspace-push）；commit回main用rebase重试，共享ledger按union-merge。
+# CORR-ISO-RECON-FIX-20261211：recon side2镜像＋10键对齐冻结ext_v2口径（脚本层修复已推私有仓；本行变更触发验证run）。
 on:
   workflow_dispatch:
   # yml push自测触发（仓库先例v127）：本yml自身变更即触发；并发组防双跑。
@@ -138,8 +139,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          # CORR-ISO-COMMIT-QUOTEPATH-20261210：同fb_ext_v2——中文冲突路径octal转义pathspec bug，关quotepath＋-z安全读
-          git config core.quotepath false
           git add "$D/fb_test_iso${{ matrix.k }}.json" \
                   "$D/fb_test_iso${{ matrix.k }}_smoke.json" \
                   "$D/audit_walk.json" \
@@ -159,47 +158,9 @@ jobs:
           if [ "${{ matrix.k }}" = "300" ]; then
             git add "$D/control_parity.json" "$D/control_run.log"
           fi
-          git commit -m "fb_iso_v1[iso${{ matrix.k }}]: CI smoke + walk double + recon48 + staging (research, no prod write)"
-          for i in 1 2 3 4 5; do
-            git fetch --depth=50 origin main
-            if git rebase origin/main && git push origin HEAD:main; then exit 0; fi
-            echo "push/rebase 失败，第 $i 次重试"
-            if [ -f .git/rebase-merge/head-name ] || [ -f .git/rebase-apply/head-name ]; then
-              while IFS= read -r -d '' f; do
-                if [ "$f" = "data/research/fb_iso_v1/ledger_iso_v1.jsonl" ]; then
-                  git show ":2:$f" > /tmp/led_a 2>/dev/null || true
-                  git show ":3:$f" > /tmp/led_b 2>/dev/null || true
-                  python3 - "$f" <<'PY'
-          import sys, json
-          p = sys.argv[1]
-          seen, objs = set(), []
-          for src in ("/tmp/led_a", "/tmp/led_b"):
-              try:
-                  ls = open(src, encoding="utf-8").read().splitlines()
-              except FileNotFoundError:
-                  continue
-              for l in ls:
-                  if not l.strip():
-                      continue
-                  o = json.loads(l)
-                  k = json.dumps(o, sort_keys=True, ensure_ascii=False)
-                  if k not in seen:
-                      seen.add(k); objs.append(o)
-          objs.sort(key=lambda o: (o.get("seq", 0), o.get("mode", ""), str(o.get("K"))))
-          with open(p, "w", encoding="utf-8") as fh:
-              for o in objs:
-                  fh.write(json.dumps(o, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n")
-          PY
-                  git add "$f"
-                else
-                  git checkout --ours -- "$f" && git add "$f"
-                fi
-              done < <(git diff --name-only --diff-filter=U -z)
-              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
-            fi
-            sleep 5
-          done
-          echo "push 五次均失败（产物已上传artifact fb-iso-results-${{ matrix.k }}，可人工恢复）"
-          exit 1
-
-# RE-TRIGGER-20261211: recon标签规范化修复f4e35a52（win!=Win纯标签bug）后重跑3K；并发组cancel旧iso600。
+          git diff --cached --quiet || git commit -m "fb_iso_v1[iso${{ matrix.k }}]: CI smoke + walk double + recon48 + staging (research, no prod write)"
+          # CORR-SHALLOW-PUSH-20261211：根治depth=50浅克隆陷阱（与fb_ext_v2同型）：
+          # run期间main前进>50 commit时 fetch --depth=50 丢merge-base→add/add冲突风暴→abort exit1。
+          # 改交 scripts/poll/git_push_retry.py：plain fetch（无--depth，保留checkout graft只取
+          # run期间新commit）＋retry8退避后刷新＋jsonl union/派生取本地/REGEN再生红线。
+          python3 scripts/poll/git_push_retry.py
