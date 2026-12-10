@@ -55,9 +55,10 @@ jobs:
         with:
           python-version: "3.12"
       - name: 再生链依赖（CORR-CI-REGEN-DEPS-20261210：git_push_retry对账再生需numpy+pandas，版本对齐hist_anchor）
-        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1 pdfminer.six
 
-      - name: 安装pdftotext（poppler-utils，CORR-APT-RETRY-20261210：apt瞬态404重试3次）
+      - name: 安装pdftotext（poppler-utils，CORR-PDF-POSFALLBACK-20261210：apt失败非致命，脚本pdfminer.six位置行回退等价）
+        continue-on-error: true
         run: |
           ok=0
           for i in 1 2 3; do
