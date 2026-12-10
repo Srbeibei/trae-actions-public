@@ -1,0 +1,31 @@
+# TMP-ADMIN-20261210: 一次性管理任务——禁用私有仓13个残留active镜像workflow
+# （迁移后私有镜像仍被data push触发→失败＋耗私有额度＋失败邮件）。
+# 本文件与admin_task/将在验证后以[skip ci]删除。触发路径admin_task/**与现有35个workflow零重叠。
+name: tmp-admin-disable-private-mirrors
+on:
+  push:
+    paths: ['admin_task/**']
+jobs:
+  disable:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Disable 13 private active workflows via API
+        env:
+          TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          fail=0
+          for id in 445497548 447448718 447526126 445958352 447267532 444166201 442068716 445549916 445948787 446370704 441981634 445667071 445667074; do
+            code=$(curl -s -o /tmp/resp.json -w '%{http_code}' -X PUT \
+              -H "Authorization: Bearer $TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "User-Agent: trae-tmp-admin" \
+              "https://api.github.com/repos/Srbeibei/trae-workspace-backup/actions/workflows/$id/disable")
+            echo "disable $id -> HTTP $code"
+            if [ "$code" != "204" ]; then cat /tmp/resp.json; echo; fail=1; fi
+          done
+          echo '=== final private workflow states ==='
+          curl -s -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            -H "User-Agent: trae-tmp-admin" \
+            "https://api.github.com/repos/Srbeibei/trae-workspace-backup/actions/workflows?per_page=100" \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); ws=d.get('workflows',[]); print('total',len(ws)); [print(w['id'],w['state'],w['path']) for w in ws]; act=[w for w in ws if w['state']=='active']; print('ACTIVE_LEFT',len(act)); sys.exit(1 if act else 0)" || fail=1
+          exit $fail
