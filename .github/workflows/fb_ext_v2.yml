@@ -138,6 +138,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # CORR-EXT-COMMIT-QUOTEPATH-20261210：core.quotepath默认true把中文冲突路径转义成\344\274...
+          # →pathspec不匹配→checkout --ours失败→rebase abort→两次run均commit步败。关quotepath＋-z安全读。
+          git config core.quotepath false
           git add data/research/fb_ext_v2/fb_test_ext_v2.json \
                   data/research/fb_ext_v2/audit_fb_ext_v2_walk.json \
                   data/research/fb_ext_v2/tickets_v43.json.gz \
@@ -158,7 +161,7 @@ jobs:
             if git rebase origin/main && git push origin HEAD:main; then exit 0; fi
             echo "push/rebase 失败，第 $i 次重试"
             if [ -f .git/rebase-merge/head-name ] || [ -f .git/rebase-apply/head-name ]; then
-              for f in $(git diff --name-only --diff-filter=U); do
+              while IFS= read -r -d '' f; do
                 if [ "$f" = "data/research/fb_ext_v2/ledger_ext_v2.jsonl" ]; then
                   git show ":2:$f" > /tmp/led_a 2>/dev/null || true
                   git show ":3:$f" > /tmp/led_b 2>/dev/null || true
@@ -187,7 +190,7 @@ jobs:
                 else
                   git checkout --ours -- "$f" && git add "$f"
                 fi
-              done
+              done < <(git diff --name-only --diff-filter=U -z)
               GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
             fi
             sleep 5
