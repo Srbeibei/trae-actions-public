@@ -201,3 +201,5 @@ jobs:
           done
           echo "push 五次均失败（产物已上传artifact fb-iso-results-${{ matrix.k }}，可人工恢复）"
           exit 1
+
+# RE-TRIGGER-20261211: recon标签规范化修复f4e35a52（win!=Win纯标签bug）后重跑3K；并发组cancel旧iso600。
