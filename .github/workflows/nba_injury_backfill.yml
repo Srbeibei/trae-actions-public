@@ -55,7 +55,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: 再生链依赖（CORR-CI-REGEN-DEPS-20261210：git_push_retry对账再生需numpy+pandas，版本对齐hist_anchor）
-        run: python3 -m pip install --break-system-packages numpy==2.5.3 pandas==3.1.1
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1
 
       - name: 安装pdftotext（poppler-utils）
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
