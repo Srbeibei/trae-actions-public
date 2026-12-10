@@ -75,7 +75,7 @@ jobs:
           pre = json.load(open("data/research/fb_ens_v1/predeclare_ens_v1.json"))
           for p in (f"{d}/dataset_fb_ext_v2.json.gz", f"{d}/dataset_gz_manifest_v2.json",
                     f"{d}/tickets_v43.json.gz", "data/research/fb_ext_2021_v1/master_ext_view.jsonl"):
-              assert sha(p) == pre["input_sha256_locks"][p], f"预声明锁不符: {p}"
+              assert sha(p) == pre["input_sha256_locks"]["/workspace/" + p], f"预声明锁不符: {p}"
           print("ext_v2 gz解压＋双sha＋build audit＋预声明锁一致 PASS", len(raw))
           PY
 
