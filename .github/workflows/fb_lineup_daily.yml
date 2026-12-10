@@ -56,7 +56,8 @@ jobs:
         run: |
           git add -A
           git diff --cached --quiet || git commit -m "fb_lineup_daily: $(date -u +%Y%m%dT%H%M)Z 近3日阵容 [skip ci]"
-          python3 /workspace/scripts/poll/git_push_retry.py 3
+          # CORR-LINEUP-RETRY6-20261210：07:07Z三轮26s重试耗尽败于并发push（数据已归档仅丢索引commit）→3→6轮
+          python3 /workspace/scripts/poll/git_push_retry.py 6
       - name: 早停标记（403/429）
         if: env.script_rc == '3'
         run: echo "::warning::fb_lineup_daily 遇403/429早停，state已保存，次日cron自动续跑"
