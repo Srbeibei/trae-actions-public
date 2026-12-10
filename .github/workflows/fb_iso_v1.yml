@@ -138,6 +138,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          # CORR-ISO-COMMIT-QUOTEPATH-20261210：同fb_ext_v2——中文冲突路径octal转义pathspec bug，关quotepath＋-z安全读
+          git config core.quotepath false
           git add "$D/fb_test_iso${{ matrix.k }}.json" \
                   "$D/fb_test_iso${{ matrix.k }}_smoke.json" \
                   "$D/audit_walk.json" \
@@ -163,7 +165,7 @@ jobs:
             if git rebase origin/main && git push origin HEAD:main; then exit 0; fi
             echo "push/rebase 失败，第 $i 次重试"
             if [ -f .git/rebase-merge/head-name ] || [ -f .git/rebase-apply/head-name ]; then
-              for f in $(git diff --name-only --diff-filter=U); do
+              while IFS= read -r -d '' f; do
                 if [ "$f" = "data/research/fb_iso_v1/ledger_iso_v1.jsonl" ]; then
                   git show ":2:$f" > /tmp/led_a 2>/dev/null || true
                   git show ":3:$f" > /tmp/led_b 2>/dev/null || true
@@ -192,7 +194,7 @@ jobs:
                 else
                   git checkout --ours -- "$f" && git add "$f"
                 fi
-              done
+              done < <(git diff --name-only --diff-filter=U -z)
               GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
             fi
             sleep 5
