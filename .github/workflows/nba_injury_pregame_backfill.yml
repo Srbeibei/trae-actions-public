@@ -59,6 +59,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: 再生链依赖（CORR-CI-REGEN-DEPS-20261210：git_push_retry对账再生需numpy+pandas，版本对齐hist_anchor）
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 pandas==3.1.1
 
       - name: pdftotext（poppler）
         run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils

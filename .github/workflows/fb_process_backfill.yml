@@ -47,8 +47,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: 依赖（pandas仅为共享模块顶部import所需）
-        run: python3 -m pip install --quiet pandas
+      - name: 依赖（CORR-CI-REGEN-DEPS-20261210：再生链需numpy+pandas，版本对齐hist_anchor）
+        run: python3 -m pip install --quiet --break-system-packages numpy==2.5.3 pandas==3.1.1
 
       - name: 路径映射（脚本硬编码 /workspace）
         run: sudo mkdir -p /workspace && sudo mount --bind "$GITHUB_WORKSPACE" /workspace
