@@ -1,0 +1,56 @@
+# MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
+#   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
+#   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
+#   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
+#   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+name: fb_v19 每日竞彩-Pinnacle同期配对积累
+
+# UTC 04:45 ≈ 北京12:45（竞彩当日在售窗口）；避开pinnapi :30采样时刻。
+# 采集脚本仅用stdlib；pip依赖仅供git_push_retry对账再生链（对齐pinnapi_halfhour）。
+# 只采集＋配对＋append，不跑预测、不动模板。
+# 自测：push 且变更仅涉及本文件时自动触发一次；push触发commit不得带[skip ci]。
+on:
+  schedule:
+    - cron: '45 4 * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/fb_v19_daily.yml'
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 再生链依赖（CORR-CI-REGEN-DEPS-20261210：git_push_retry对账再生需numpy+pandas，版本对齐hist_anchor）
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1
+      - name: 映射 /workspace 绝对路径（脚本硬编码约定，勿改脚本）
+        run: sudo mkdir -p /workspace && sudo mount --bind "$GITHUB_WORKSPACE" /workspace
+      - name: git 身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: 采集＋配对＋前向append（pinnapi失败不阻断jc积累）
+        run: python3 /workspace/data/research/fb_v19_coverage_bias/fb_v19_collect.py
+      - name: finalize 提交（冲突稳健重试）
+        run: |
+          git add -A
+          git diff --cached --quiet || git commit -m "fb_v19_daily: $(date -u +%Y%m%dT%H%M)Z 同期配对积累 [skip ci]"
+          python3 /workspace/scripts/poll/git_push_retry.py 3
