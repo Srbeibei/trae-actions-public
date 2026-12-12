@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: workspace-push
+  group: fb-retro-walk
   cancel-in-progress: false
 
 jobs:
