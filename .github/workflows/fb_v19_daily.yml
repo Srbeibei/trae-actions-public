@@ -52,5 +52,8 @@ jobs:
       - name: finalize 提交（冲突稳健重试）
         run: |
           git add -A
+          # CORR-AUDIT-20261212：.gitignore整体忽略.trae/→竞彩每日快照(matches/snapshots)提交不上去，
+          # B2同期配对积累链断裂（CI永远只有20261113一份历史jc）。强制入仓技能data目录（全部为jc积累产物）。
+          git add -f .trae/skills/football-match-predictor/data/
           git diff --cached --quiet || git commit -m "fb_v19_daily: $(date -u +%Y%m%dT%H%M)Z 同期配对积累 [skip ci]"
           python3 /workspace/scripts/poll/git_push_retry.py 3
