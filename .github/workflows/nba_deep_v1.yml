@@ -194,17 +194,25 @@ jobs:
         run: |
           set -e
           cd /tmp/deep_parts
-          # upload-artifact v4保留公共前缀后的目录结构: $d/walk/{tag}/*.json + $d/bytecheck/{tag}_bytecheck.json
+          # upload-artifact v4去公共前缀后实测结构(run 49080868990 artifact抽查):
+          #   $d/walk/{mk}_{fs}/*.json + $d/bytecheck/{mk}_{fs}_bytecheck.json (下划线, 来自RETRO_OUT目录名)
+          #   外层$d=artifact名(连字符)。首版误用连字符拼内层路径致merge失败, 此处显式转换。
           for d in deep-v1-*; do
             tag="${d#deep-v1-}"
-            mkdir -p "/workspace/data/research/nba_deep_v1/walk/$tag"
-            mv "$d/walk/$tag/fullback_test.json" "$d/walk/$tag/tickets_deep.json" "$d/walk/$tag/audit_deep.json" \
-               "/workspace/data/research/nba_deep_v1/walk/$tag/"
+            utag="${tag//-/_}"
+            mkdir -p "/workspace/data/research/nba_deep_v1/walk/$utag"
+            mv "$d/walk/$utag/fullback_test.json" "$d/walk/$utag/tickets_deep.json" "$d/walk/$utag/audit_deep.json" \
+               "/workspace/data/research/nba_deep_v1/walk/$utag/"
             mkdir -p /workspace/data/research/nba_deep_v1/bytecheck
-            mv "$d/bytecheck/${tag}_bytecheck.json" "/workspace/data/research/nba_deep_v1/bytecheck/" || true
+            mv "$d/bytecheck/${utag}_bytecheck.json" "/workspace/data/research/nba_deep_v1/bytecheck/"
           done
           mkdir -p /workspace/data/research/nba_deep_v1/v97_rerun
           cp /tmp/deep_v97/*.json /workspace/data/research/nba_deep_v1/v97_rerun/
+          # 断言: 6分片×3文件 + 6 bytecheck, 缺一即fail(禁|| true静默)
+          test "$(ls /workspace/data/research/nba_deep_v1/walk/*/fullback_test.json | wc -l)" -eq 6
+          test "$(ls /workspace/data/research/nba_deep_v1/walk/*/tickets_deep.json | wc -l)" -eq 6
+          test "$(ls /workspace/data/research/nba_deep_v1/walk/*/audit_deep.json | wc -l)" -eq 6
+          test "$(ls /workspace/data/research/nba_deep_v1/bytecheck/*_bytecheck.json | wc -l)" -eq 6
           ls -la /workspace/data/research/nba_deep_v1/walk/
       - name: H1 refresh (new_anchor补齐, 本地轻量协议)
         run: python3 /workspace/scripts/nba_deep_v1.py h1
