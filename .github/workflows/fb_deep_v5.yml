@@ -1,4 +1,6 @@
-# fb_deep_v5：足球深度迭代cycle5（CORR_fb_deep_v5.json seq1-4冻结规格，CI算力；seq4=跑前锚spec_sha誊写更正）
+# fb_deep_v5：足球深度迭代cycle5（CORR_fb_deep_v5.json seq1-5冻结规格，CI算力；seq4=跑前锚spec_sha誊写更正；
+#       seq5=run 49102607975 audit断言作用域bug更正重跑：old_pending冻值56作用于v3+v4冻结子集canonical，
+#       full-pool含v5新票可合法位移canonical→单列披露；冻结判据/锁/快照零改动）
 # 流程：forward单次（H1续出票：锚RF_iso:K900:ah t60 + R6/R2变体 + MARKET18观察票不计数；
 #       前置=verify_specs四策略spec门，seq1冻结表+seq4更正，缺/不一致拒绝出票；
 #       幂等键=(strategy,event_id,spec_sha256)，v3+v4+v5台账只读入去重集；无pseudo重生成）
