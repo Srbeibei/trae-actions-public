@@ -25,6 +25,8 @@ name: 每小时轮询预测（NBA+足球，窗口(now,now+2h]）
 # CORR-INFRA-P0-20261203（基建审计G2）：三并行job打包/上传步加if:always()&&!cancelled()——
 #   子命令步失败（如fb_poll/settle_poll单环节rc!=0）时已完成部分产物仍上传，finalize照常合并，不再整轮丢失。
 #   另纠偏注释：settle_poll实为ledger未结算全量扫描（含陈旧积压，幂等），无6h时间窗。
+# CORR-POLL-WATCHDOG-20261214: schedule丢tick(13:37Z后~2.5h无轮, watchdog亦停13:51Z)——
+#   touch本yml走自测通道补跑一轮(50min守卫仍生效, 上轮settle 13:40Z已过守卫)。
 on:
   schedule:
     - cron: "0 * * * *"
