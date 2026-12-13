@@ -27,6 +27,7 @@ name: 每小时轮询预测（NBA+足球，窗口(now,now+2h]）
 #   另纠偏注释：settle_poll实为ledger未结算全量扫描（含陈旧积压，幂等），无6h时间窗。
 # CORR-POLL-WATCHDOG-20261214: schedule丢tick(13:37Z后~2.5h无轮, watchdog亦停13:51Z)——
 #   touch本yml走自测通道补跑一轮(50min守卫仍生效, 上轮settle 13:40Z已过守卫)。
+#   教训: 触发commit消息禁带[skip ci](GitHub会吞push触发, 实测0cf73d13未产生run)。
 on:
   schedule:
     - cron: "0 * * * *"
