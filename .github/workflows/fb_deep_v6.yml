@@ -12,6 +12,8 @@
 # 自测触发：本仓push.paths本文件=唯一触发（E类模板），不另dispatch；触发commit禁带[skip ci]。
 # 本文件副本存私有仓data/research/fb_deep_v6/留痕；公开仓Srbeibei/trae-actions-public .github/workflows/同名文件为触发器（主代理PUT）。
 # 每日forward cron接线只出建议待用户批准（SUGGESTION_ONLY，本文件不含schedule）。
+# 重触发记录：run 49109872135因v6冻结输入未commit入库失败（FileNotFound sha_locks.json）；
+#       补commit 5591c88f8后重触发；首次重触发PUT内容相同tree无diff未产生run，本行注释制造真实变更。
 name: 足球深度迭代fb_deep_v6（forward单次+确定性审计双跑+verdict，CI算力）
 
 on:
