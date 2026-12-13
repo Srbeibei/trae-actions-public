@@ -1,0 +1,127 @@
+# fb_deep_v1 phaseB：增量语料+phaseA_extended唯一判定点+H2/H3披露（CI算力）
+# 自测触发：本仓push.paths本文件=唯一触发（CORR seq3/5），不另dispatch。
+# 流程：解压tickets_v43.json.gz（sha锁runner内断言）→ phaseB（增量构建+6臂增量预测
+#       +extended双跑+H2 v18重建静态冻结+H3）→ artifact保险 → commit产物回私有main。
+# 本文件副本存私有仓data/research/fb_deep_v1/留痕；公开仓.github/workflows/同名文件为触发器。
+name: 足球深度迭代fb_deep_v1 phaseB（增量+extended判定+H2/H3，CI算力）
+
+on:
+  push:
+    paths:
+      - '.github/workflows/fb_deep_v1.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: workspace-push
+  cancel-in-progress: false
+
+jobs:
+  phaseB:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pin依赖（pypi.org直连，与沙箱/预声明一致）
+        run: python3 -m pip install --quiet -i https://pypi.org/simple numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas pyarrow
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+          mkdir -p data/research/fb_deep_v1
+
+      - name: 解压tickets_v43（134MB超GitHub单文件限，用已commit的gz；sha锁runner内断言）
+        run: |
+          cd /workspace
+          if [ ! -f data/research/fb_ahou_v43/tickets_v43.json ]; then
+            gunzip -kc data/research/fb_ahou_v43/tickets_v43.json.gz > data/research/fb_ahou_v43/tickets_v43.json
+          fi
+          sha256sum data/research/fb_ahou_v43/tickets_v43.json
+
+      - name: 运行 fb_deep_v1 phaseB（增量+extended双跑+H2/H3）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v1.py phaseB > data/research/fb_deep_v1/fb_deep_v1_phaseB.log 2>&1
+          rc=$?
+          tail -40 data/research/fb_deep_v1/fb_deep_v1_phaseB.log
+          exit $rc
+
+      - name: 上传产物保险（push失败也可从artifact恢复）
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb_deep_v1_phaseB_products
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            data/research/fb_deep_v1/phaseB_result.json
+            data/research/fb_deep_v1/audit_phaseB.json
+            data/research/fb_deep_v1/dataset_incremental.json
+            data/research/fb_deep_v1/tickets_incremental.json
+            data/research/fb_deep_v1/fb_deep_v1_phaseB.log
+            data/research/fb_deep_v1/v18_rebuild/inner_cache_fb_v18_ou.json
+            data/research/fb_deep_v1/v18_rebuild/dataset_fb_v18.json
+
+      - name: 提交并推送产物
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for f in data/research/fb_deep_v1/phaseB_result.json \
+                   data/research/fb_deep_v1/audit_phaseB.json \
+                   data/research/fb_deep_v1/dataset_incremental.json \
+                   data/research/fb_deep_v1/tickets_incremental.json \
+                   data/research/fb_deep_v1/fb_deep_v1_phaseB.log; do
+            if [ -f "$f" ]; then git add "$f"; else echo "缺少产物（前序步骤可能失败）：$f"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "fb_deep_v1 phaseB：增量+extended判定+H2/H3（CI） [skip ci]"
+          for i in 1 2 3 4 5; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 失败，第 $i 次重试：fetch + rebase"
+            git fetch --depth=50 origin main
+            if ! git diff --quiet -- data/; then
+              git add -A data/
+              git commit --amend --no-edit
+            fi
+            if ! git rebase origin/main; then
+              for f in $(git diff --name-only --diff-filter=U); do
+                case "$f" in
+                  data/research/fb_deep_v1/*)
+                    echo "冲突文件取本次产物版：$f"
+                    git checkout --theirs -- "$f" ;;
+                  *)
+                    echo "冲突文件取远端版：$f"
+                    git checkout --ours -- "$f" ;;
+                esac
+                git add "$f"
+              done
+              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
+            fi
+          done
+          echo "push 五次均失败（产物已上传artifact fb_deep_v1_phaseB_products，可人工恢复）"
+          exit 1
