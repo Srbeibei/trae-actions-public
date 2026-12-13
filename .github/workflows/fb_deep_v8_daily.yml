@@ -1,0 +1,199 @@
+# fb_deep_v8：足球深度迭代cycle8每日forward cron（CORR_fb_deep_v8.json seq1-3冻结规格，CI算力；seq1=执行权威，
+#       seq2=109锁算术，seq3=草案vs冻结权威差异披露；复制基线v7 sha=04b69ddf…；expected_new_tally=0）
+# 用户批准（PLAN.user_decisions c6b5163f4 ②）：每日forward cron接线；schedule='50 11 * * *'（以CORR冻结为准，B3挑战后裁定保留）。
+# B3实测口径：poll启动:08-:51且可能整轮丢失（GitHub schedule高负载），11:50Z checkout可能拿上一轮报价；
+#       陈旧度按CORR seq1 freshness_disclosure显式披露（archive_max_src_ts_utc vs issuance_ts，不依赖dev=0.0）；
+#       cron永久错过每日ko<12:50Z场（issuance<=ko-1h），禁补发如实披露。
+# B9存活：首周逐日核验+watchdog/healthz巡检覆盖cron；公开仓60天无activity自动禁用scheduled workflow风险，
+#       缓解=定期真实activity入公开仓；schedule延迟/丢轮同样作用于v8，实际跑时可能晚于11:50Z，以实测为准。
+# 流程：forward单次（H1续出票：锚RF_iso:K900:ah t60 + R6/R2变体 + MARKET18观察票不计数；
+#       前置=verify_specs四策略spec门（v8 seq1冻结表逐字继承v7），缺/不一致拒绝出票；109锁核对，live master不硬锁
+#       实测sha!=冻结快照sha记disclosed_drift继续（每日cron下drift=True为预期常态），v7冻结快照sha硬断言；
+#       幂等键=(strategy,event_id,spec_sha256)，existing去重集=v3+v4+v5+v6+v7台账+v8自身；无pseudo重生成）
+#       → 确定性审计双跑（FB_V8_RUN=1/2独立进程：dedup_audit canonical去重（合并池无v8票时full pool冻结硬断言raw111→canonical60，
+#         有v8票含历史append恒DISCLOSED逐组位移，B8）+ settlement_dryrun无条件内嵌（v7冻结快照最近200唯一场ah/ou parity独立第二路径，仅管道parity）
+#         + confirmation_tally live master已结算join（H3核心变更，删n_settled_all==0断言改诚实披露）
+#         + alias_gap_diagnosis别名缺口只读诊断（H4，非结算证据，禁自动别名修正；参考时刻钉死磁盘态forward issuance_ts，双跑恒等，A1+B1）
+#         窗口起点=原始spec_freeze_ts禁重stamp）
+#       → verdict（双跑规范化sha字节一致断言+expected_new_tally=0+honest_statement CORR seq1逐字==审计C修订稿）
+#       → artifact保险 → commit产物回私有main。
+# 触发：①schedule每日11:50Z；②本仓push.paths本文件自触发（E类模板），不另dispatch；触发commit禁带[skip ci]。
+# 本文件副本存私有仓data/research/fb_deep_v8/留痕；公开仓Srbeibei/trae-actions-public .github/workflows/同名文件为触发器（主代理PUT）。
+# 转正/生产切换仍SUGGESTION_ONLY须用户AskUserQuestion弹窗批准（启动≠转正）。
+# v8首跑触发：冻结输入（脚本/yml/全部109锁输入）同批commit后PUT公开仓真实diff触发，触发commit禁[skip ci]。
+name: 足球深度迭代fb_deep_v8每日cron（forward单次+确定性审计双跑+verdict，CI算力）
+
+on:
+  push:
+    paths:
+      - '.github/workflows/fb_deep_v8_daily.yml'
+  schedule:
+    - cron: '50 11 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fb-deep-v8
+  cancel-in-progress: false
+
+jobs:
+  forward_audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装pin依赖（pypi.org直连，与沙箱/预声明一致）
+        run: python3 -m pip install --quiet -i https://pypi.org/simple numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas pyarrow
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+          mkdir -p data/research/fb_deep_v8
+
+      - name: 解压tickets_v43（134MB超GitHub单文件限，用已commit的gz；sha锁runner内断言）
+        run: |
+          cd /workspace
+          if [ ! -f data/research/fb_ahou_v43/tickets_v43.json ]; then
+            gunzip -kc data/research/fb_ahou_v43/tickets_v43.json.gz > data/research/fb_ahou_v43/tickets_v43.json
+          fi
+          sha256sum data/research/fb_ahou_v43/tickets_v43.json
+
+      - name: forward单次（H1续出票append-only新台账；spec门四策略；非双跑，报价时变单次权威）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v8.py forward > data/research/fb_deep_v8/fb_deep_v8_forward.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_deep_v8/fb_deep_v8_forward.log
+          exit $rc
+
+      - name: 确定性审计 run1（独立进程；forward append完成后连跑，期间禁append）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          FB_V8_RUN: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v8.py audit > data/research/fb_deep_v8/fb_deep_v8_run1.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_deep_v8/fb_deep_v8_run1.log
+          exit $rc
+
+      - name: 确定性审计 run2（独立进程）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          FB_V8_RUN: "2"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v8.py audit > data/research/fb_deep_v8/fb_deep_v8_run2.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_deep_v8/fb_deep_v8_run2.log
+          exit $rc
+
+      - name: verdict（双跑规范化sha一致断言+expected_new_tally=0+honest_statement逐字）
+        run: |
+          cd /workspace
+          python3 scripts/fb_deep_v8.py verdict
+
+      - name: 上传产物保险（push失败也可从artifact恢复）
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb_deep_v8_products
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            data/research/fb_deep_v8/forward_ledger.jsonl
+            data/research/fb_deep_v8/variant_ledger.jsonl
+            data/research/fb_deep_v8/forward_violations.jsonl
+            data/research/fb_deep_v8/forward_audit.json
+            data/research/fb_deep_v8/audit_run1.json
+            data/research/fb_deep_v8/audit_run2.json
+            data/research/fb_deep_v8/verdict.json
+            data/research/fb_deep_v8/fb_deep_v8_forward.log
+            data/research/fb_deep_v8/fb_deep_v8_run1.log
+            data/research/fb_deep_v8/fb_deep_v8_run2.log
+
+      - name: 提交并推送产物
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for f in data/research/fb_deep_v8/forward_ledger.jsonl \
+                   data/research/fb_deep_v8/variant_ledger.jsonl \
+                   data/research/fb_deep_v8/forward_violations.jsonl \
+                   data/research/fb_deep_v8/forward_audit.json \
+                   data/research/fb_deep_v8/audit_run1.json \
+                   data/research/fb_deep_v8/audit_run2.json \
+                   data/research/fb_deep_v8/verdict.json \
+                   data/research/fb_deep_v8/fb_deep_v8_forward.log \
+                   data/research/fb_deep_v8/fb_deep_v8_run1.log \
+                   data/research/fb_deep_v8/fb_deep_v8_run2.log; do
+            if [ -f "$f" ]; then git add "$f"; else echo "缺少产物（前序步骤可能失败或无票）：$f"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "fb_deep_v8：forward+确定性审计双跑+verdict（CI） [skip ci]"
+          for i in 1 2 3 4 5; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 失败，第 $i 次重试：fetch + rebase"
+            git fetch --depth=50 origin main
+            for f in data/research/fb_deep_v8/forward_ledger.jsonl \
+                     data/research/fb_deep_v8/variant_ledger.jsonl \
+                     data/research/fb_deep_v8/forward_violations.jsonl \
+                     data/research/fb_deep_v8/forward_audit.json \
+                     data/research/fb_deep_v8/audit_run1.json \
+                     data/research/fb_deep_v8/audit_run2.json \
+                     data/research/fb_deep_v8/verdict.json \
+                     data/research/fb_deep_v8/fb_deep_v8_forward.log \
+                     data/research/fb_deep_v8/fb_deep_v8_run1.log \
+                     data/research/fb_deep_v8/fb_deep_v8_run2.log; do
+              if [ -f "$f" ]; then git add "$f"; fi
+            done
+            if ! git diff --cached --quiet; then
+              git commit --amend --no-edit
+            fi
+            if ! git rebase origin/main; then
+              for f in $(git diff --name-only --diff-filter=U); do
+                case "$f" in
+                  data/research/fb_deep_v8/*)
+                    echo "冲突文件取本次产物版：$f"
+                    git checkout --theirs -- "$f" ;;
+                  *)
+                    echo "冲突文件取远端版：$f"
+                    git checkout --ours -- "$f" ;;
+                esac
+                git add "$f"
+              done
+              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
+            fi
+          done
+          echo "push 五次均失败（产物已上传artifact fb_deep_v8_products，可人工恢复）"
+          exit 1
