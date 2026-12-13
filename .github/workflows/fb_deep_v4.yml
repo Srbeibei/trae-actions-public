@@ -1,4 +1,5 @@
 # fb_deep_v4：足球深度迭代cycle4（CORR_fb_deep_v4.json seq1-3冻结规格，CI算力）
+# 重触发(2026-12-13T09:55Z): run 49093911087 failure→L803锚parity断言语义bug已修(CORR seq5, 私有commit bbb5c2996); 本注释行变更即触发, forward幂等去重。
 # 流程：spec幂等（44锁CLEAN+gate sha+R6/R2规格sha披露）→ forward单次（H1多策略真前向出票，非双跑；
 #       前置=R6/R2规格sha须已由主代理追加CORR seq的spec_sha字段，缺则拒绝出票）
 #       → grid双跑（FB_V4_RUN=1/2独立进程；H2 MARKET18-only消融m4+binding+全37维parity/
