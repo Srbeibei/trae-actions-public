@@ -3,6 +3,7 @@
 # 流程：解压tickets_v43.json.gz（sha锁runner内断言）→ grid双跑（FB_V2_RUN=1/2独立进程）
 #       → verdict（规范化sha一致断言）→ artifact保险 → commit产物回私有main。
 # 本文件副本存私有仓data/research/fb_deep_v2/留痕；公开仓.github/workflows/同名文件为触发器。
+# 触发记录：首次PUT(fb04a3082)消息误带[skip ci]被GitHub跳过；本版本为有效触发（触发commit禁带skip ci）。
 name: 足球深度迭代fb_deep_v2 grid（iso K网格双跑+verdict，CI算力）
 
 on:
