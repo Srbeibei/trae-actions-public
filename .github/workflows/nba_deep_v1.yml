@@ -1,0 +1,255 @@
+name: NBA Deep v1 (CORR-NBA-DEEP-v1, H2六分片全量重跑+H3 v97+merge)
+# 镜像守卫 CORR-SYNC-GUARD-20261209：本文件为本地镜像，执行以公开执行仓为准；
+#   新yml入库须先处理公开仓与本地镜像对齐（由用户/执行者推送，本任务不commit不push）。
+# CORR seq9：push.paths仅自身yml（唯一触发，不另设dispatch）；独立并发组nba-deep-v1；
+#   产物[skip ci]回main＋pull --rebase重试循环，耗尽exit1；tickets不入git（仅artifact，retention14天）；
+#   git只回summary/audit/gate建议/CORR/sha/锁对账/冻结输入快照。
+# 链路：build（增量语料, artifact）→ walk六分片matrix（run1＋bytecheck双跑, MLP分歧carry run1+probe禁择优）
+#   → merge（六分片合并＋T1/T2＋BH m=34＋置换/bootstrap＋三基线＋h1 new_anchor补齐＋gate建议only）；
+#   v97 run独立job（H3, incremental变体, 副本append旧目录零改动）→ merge消费。
+# 生产gate零接触：merge只写 nba_deep_v1/merge/gate_suggestion.json（SUGGESTION_ONLY_NOT_WIRED，待用户批准）。
+# 每日已结算冻结档案（CORR-DAILY-IMMUTABLE-v1）不在本工作流任何写路径内。
+on:
+  push:
+    paths: ['.github/workflows/nba_deep_v1.yml']  # yml push自测触发（唯一触发）
+concurrency:
+  group: nba-deep-v1
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          mkdir -p /workspace/.pylibs
+      - name: Build incremental corpus
+        run: python3 /workspace/scripts/nba_deep_v1.py build
+        env:
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-build
+          path: |
+            data/research/nba_deep_v1/dataset_incremental.json
+            data/research/nba_deep_v1/build_audit.json
+          retention-days: 14
+  walk:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [ats, ou]
+        featset: [rest, inj, restinj]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          mkdir -p /workspace/.pylibs
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: deep-build
+          path: data/research/nba_deep_v1/
+      - name: Walk shard run1
+        run: python3 /workspace/scripts/nba_deep_v1.py walk
+        env:
+          RETRO_FEATSET: ${{ matrix.featset }}
+          RETRO_ONLY: ${{ matrix.market }}
+          RETRO_OUT: /workspace/data/research/nba_deep_v1/walk/${{ matrix.market }}_${{ matrix.featset }}
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Bytecheck (run2 + probe on mismatch, CORR seq7)
+        run: python3 /workspace/scripts/nba_deep_v1.py bytecheck
+        env:
+          RETRO_FEATSET: ${{ matrix.featset }}
+          RETRO_ONLY: ${{ matrix.market }}
+          RETRO_OUT: /workspace/data/research/nba_deep_v1/walk/${{ matrix.market }}_${{ matrix.featset }}
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Upload shard artifacts (tickets不入git, 仅artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-v1-${{ matrix.market }}-${{ matrix.featset }}
+          path: |
+            data/research/nba_deep_v1/walk/${{ matrix.market }}_${{ matrix.featset }}/fullback_test.json
+            data/research/nba_deep_v1/walk/${{ matrix.market }}_${{ matrix.featset }}/tickets_deep.json
+            data/research/nba_deep_v1/walk/${{ matrix.market }}_${{ matrix.featset }}/audit_deep.json
+            data/research/nba_deep_v1/bytecheck/${{ matrix.market }}_${{ matrix.featset }}_bytecheck.json
+          retention-days: 14
+  v97:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          mkdir -p /workspace/.pylibs
+      - name: V97 incremental rerun (H3, 副本append, 双跑内置)
+        run: python3 /workspace/scripts/nba_deep_v1.py v97 run
+        env:
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Upload v97 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-v97
+          path: data/research/nba_deep_v1/v97_rerun/
+          retention-days: 14
+  merge:
+    needs: [walk, v97]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          mkdir -p /workspace/.pylibs
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: deep-build
+          path: data/research/nba_deep_v1/
+      - name: Download all parts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: deep-v1-*
+          path: /tmp/deep_parts
+      - name: Download v97
+        uses: actions/download-artifact@v4
+        with:
+          name: deep-v97
+          path: /tmp/deep_v97
+      - name: Normalize parts
+        run: |
+          set -e
+          cd /tmp/deep_parts
+          # upload-artifact v4保留公共前缀后的目录结构: $d/walk/{tag}/*.json + $d/bytecheck/{tag}_bytecheck.json
+          for d in deep-v1-*; do
+            tag="${d#deep-v1-}"
+            mkdir -p "/workspace/data/research/nba_deep_v1/walk/$tag"
+            mv "$d/walk/$tag/fullback_test.json" "$d/walk/$tag/tickets_deep.json" "$d/walk/$tag/audit_deep.json" \
+               "/workspace/data/research/nba_deep_v1/walk/$tag/"
+            mkdir -p /workspace/data/research/nba_deep_v1/bytecheck
+            mv "$d/bytecheck/${tag}_bytecheck.json" "/workspace/data/research/nba_deep_v1/bytecheck/" || true
+          done
+          mkdir -p /workspace/data/research/nba_deep_v1/v97_rerun
+          cp /tmp/deep_v97/*.json /workspace/data/research/nba_deep_v1/v97_rerun/
+          ls -la /workspace/data/research/nba_deep_v1/walk/
+      - name: H1 refresh (new_anchor补齐, 本地轻量协议)
+        run: python3 /workspace/scripts/nba_deep_v1.py h1
+        env:
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Merge + T1/T2 + BH + baselines + gate suggestion (only)
+        run: python3 /workspace/scripts/nba_deep_v1.py merge
+        env:
+          RETRO_MERGE: /workspace/data/research/nba_deep_v1/walk
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Commit results back to main repo (tickets不入git)
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/research/nba_deep_v1/merge/ \
+                  data/research/nba_deep_v1/h1/ \
+                  data/research/nba_deep_v1/walk/ \
+                  data/research/nba_deep_v1/build_audit.json \
+                  data/research/nba_deep_v1/CORR_nba_deep_v1.json \
+                  data/research/nba_deep_v1/sha_locks.json \
+                  data/research/nba_deep_v1/frozen_inputs/ \
+                  data/research/nba_deep_v1/v97_rerun/ \
+                  ':(exclude)data/research/nba_deep_v1/walk/*/tickets_deep.json' \
+                  ':(exclude)data/research/nba_deep_v1/v97_rerun/tickets_v97.json'
+          git add data/research/nba_deep_v1/bytecheck/*_bytecheck.json \
+                  data/research/nba_deep_v1/lock_check_*.json || true
+          git commit -m "nba_deep_v1: six-shard full walk + v97 rerun + merge (H2/H3, gate suggestion only) [skip ci]" || echo "nothing to commit"
+          for i in 1 2 3 4 5; do
+            git pull --rebase origin main && git push origin HEAD:main && break
+            echo "push attempt $i failed, retry in 15s"; git rebase --abort 2>/dev/null || true; sleep 15
+          done
+          git log --oneline -2
+          if ! git diff --quiet HEAD origin/main 2>/dev/null; then
+            echo "push exhausted retries"; exit 1
+          fi
+      - name: Upload merge artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-merge
+          path: data/research/nba_deep_v1/merge/
+          retention-days: 14
