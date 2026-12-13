@@ -1,0 +1,163 @@
+name: NBA Deep v5 (cycle5 训练体制对齐重训, 30分片matrix + merge)
+# CORR-NBA-DEEP-v5 / corr_input_decisions⑭: 独立yml, matrix=30(2市场×3featset×5regime), 无v97;
+#   merge needs walk(无build): 冻结语料已commit入git, build降级为walk内sha校验(check_locks_v5)。
+# push.paths仅自身yml(唯一触发); 独立并发组nba-deep-v5 cancel-in-progress:false; fail-fast:false。
+# 每job run1(walk)+bytecheck(run2+probe, MLP非确定carry run1禁择优), timeout350。
+# 产物[skip ci]回main＋pull --rebase --autostash重试5耗尽exit1; tickets不入git(仅artifact retention14)。
+# 生产gate零接触: merge只写 cycle5/merge/gate_suggestion.json(SUGGESTION_ONLY_NOT_WIRED, 待用户批准)。
+# 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
+on:
+  push:
+    paths: ['.github/workflows/nba_deep_v5.yml']
+concurrency:
+  group: nba-deep-v5
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [ats, ou]
+        featset: [rest, inj, restinj]
+        regime: [base, L, C, A, LCA]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          mkdir -p /workspace/.pylibs
+      - name: Walk shard run1 (regime=${{ matrix.regime }})
+        run: python3 /workspace/scripts/nba_deep_v5.py walk
+        env:
+          RETRO_REGIME: ${{ matrix.regime }}
+          RETRO_FEATSET: ${{ matrix.featset }}
+          RETRO_ONLY: ${{ matrix.market }}
+          RETRO_OUT: /workspace/data/research/nba_deep_v5/cycle5/walk/${{ matrix.market }}_${{ matrix.featset }}__${{ matrix.regime }}
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Bytecheck (run2 + probe on mismatch, MLP carry run1禁择优)
+        run: python3 /workspace/scripts/nba_deep_v5.py bytecheck
+        env:
+          RETRO_REGIME: ${{ matrix.regime }}
+          RETRO_FEATSET: ${{ matrix.featset }}
+          RETRO_ONLY: ${{ matrix.market }}
+          RETRO_OUT: /workspace/data/research/nba_deep_v5/cycle5/walk/${{ matrix.market }}_${{ matrix.featset }}__${{ matrix.regime }}
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Upload shard artifacts (tickets不入git, 仅artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-v5-${{ matrix.market }}-${{ matrix.featset }}-${{ matrix.regime }}
+          path: |
+            data/research/nba_deep_v5/cycle5/walk/${{ matrix.market }}_${{ matrix.featset }}__${{ matrix.regime }}/fullback_test.json
+            data/research/nba_deep_v5/cycle5/walk/${{ matrix.market }}_${{ matrix.featset }}__${{ matrix.regime }}/tickets_deep.json
+            data/research/nba_deep_v5/cycle5/walk/${{ matrix.market }}_${{ matrix.featset }}__${{ matrix.regime }}/audit_deep.json
+            data/research/nba_deep_v5/bytecheck/${{ matrix.market }}_${{ matrix.featset }}__${{ matrix.regime }}_bytecheck.json
+          retention-days: 14
+  merge:
+    needs: walk
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn;print(numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          mkdir -p /workspace/.pylibs
+      - name: Download all 30 shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: deep-v5-*
+          path: /tmp/deep_v5_parts
+      - name: Normalize parts (set -e, test -eq 30, 禁||true静默)
+        run: |
+          set -e
+          cd /tmp/deep_v5_parts
+          # artifact名=deep-v5-{market}-{featset}-{regime}(恰3段, 各段无内嵌连字符)。
+          # upload-artifact v4剥公共祖先: walk在nba_deep_v5/cycle5/walk/、bytecheck在nba_deep_v5/bytecheck/,
+          #   两者LCA=nba_deep_v5/ → 内层=cycle5/walk/{mk}_{fs}__{rg}/*.json + bytecheck/{mk}_{fs}__{rg}_bytecheck.json。
+          #   (区别于v1: v1 walk/bytecheck同在nba_deep_v1/下, LCA更深故内层无cycle5; 此处源路径必带cycle5/)
+          for d in deep-v5-*; do
+            tag="${d#deep-v5-}"
+            mk="${tag%%-*}"
+            rest="${tag#*-}"
+            fs="${rest%-*}"
+            rg="${rest##*-}"
+            utag="${mk}_${fs}__${rg}"
+            mkdir -p "/workspace/data/research/nba_deep_v5/cycle5/walk/$utag"
+            mv "$d/cycle5/walk/$utag/fullback_test.json" "$d/cycle5/walk/$utag/tickets_deep.json" "$d/cycle5/walk/$utag/audit_deep.json" \
+               "/workspace/data/research/nba_deep_v5/cycle5/walk/$utag/"
+            mkdir -p /workspace/data/research/nba_deep_v5/bytecheck
+            mv "$d/bytecheck/${utag}_bytecheck.json" "/workspace/data/research/nba_deep_v5/bytecheck/"
+          done
+          test "$(ls /workspace/data/research/nba_deep_v5/cycle5/walk/*/fullback_test.json | wc -l)" -eq 30
+          test "$(ls /workspace/data/research/nba_deep_v5/cycle5/walk/*/tickets_deep.json | wc -l)" -eq 30
+          test "$(ls /workspace/data/research/nba_deep_v5/cycle5/walk/*/audit_deep.json | wc -l)" -eq 30
+          test "$(ls /workspace/data/research/nba_deep_v5/bytecheck/*_bytecheck.json | wc -l)" -eq 30
+          ls -la /workspace/data/research/nba_deep_v5/cycle5/walk/
+      - name: Merge 968对宇宙 + 簇置换/配对 + 双BH族 + 三基线 + parity三层 + gate建议(only)
+        run: python3 /workspace/scripts/nba_deep_v5.py merge
+        env:
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Commit results back to main repo (tickets不入git)
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/research/nba_deep_v5/cycle5/merge/ \
+                  data/research/nba_deep_v5/cycle5/lock_checks/ \
+                  data/research/nba_deep_v5/cycle5/walk/ \
+                  data/research/nba_deep_v5/bytecheck/ \
+                  ':(exclude)data/research/nba_deep_v5/cycle5/walk/*/tickets_deep.json'
+          git commit -m "nba_deep_v5: 30-shard regime-aligned full walk + merge (cycle5, gate suggestion only) [skip ci]" || echo "nothing to commit"
+          for i in 1 2 3 4 5; do
+            git pull --rebase --autostash origin main && git push origin HEAD:main && break
+            echo "push attempt $i failed, retry in 15s"; git rebase --abort 2>/dev/null || true; sleep 15
+          done
+          git log --oneline -2
+          if ! git diff --quiet HEAD origin/main 2>/dev/null; then
+            echo "push exhausted retries"; exit 1
+          fi
+      - name: Upload merge artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-v5-merge
+          path: data/research/nba_deep_v5/cycle5/merge/
+          retention-days: 14
