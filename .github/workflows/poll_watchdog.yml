@@ -99,3 +99,4 @@ jobs:
           fi
 
 # CORR-A2-VERIFY-20261209：无活跃轮manifest分支验证触发（增量注释，零逻辑变更）
+# OPS-AUDIT-round3 2026-12-13T17:55:28Z: 看门狗*/20 cron实测饿死(最近8轮间隔8-13h), poll上轮16:05Z距今>75min; 本行真实diff触发自测补跑(force=0)。
