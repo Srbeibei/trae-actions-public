@@ -1,0 +1,211 @@
+name: NBA Deep v7 (训练窗口体制轴, 3体制分片job各双跑+bytecheck + 纯聚合merge job)
+# CORR-ADAPT-v1 seq1 D1_nba(冻结权威) + seq2(用户批准修订 T1 n_gte=20):
+#   体制3(expanding/rolling1200/decay180)×BLOCK{100,50}=6格×15臂(v6 exact)×2市场。
+#   成本裁定(smoke_report.json程序化实测, 无并行负载干净计时): u_by_regime=expanding 0.000694/rolling1200 0.000690/
+#   decay180 0.001056 s/tr样本; 全量单run raw=16280.0s padded×1.5=24420.1s(6.78h) >3h任务门/3.5h CORR门
+#   → 触发CORR cost_budget.shard_rule"超预算按体制分片<=3job各双跑(机械成本规则非结果驱动)"。
+#   分片单run padded: expanding=7188.8s(2.0h)/rolling1200=6292.8s(1.75h)均<=3h; decay180=10938.4s(3.04h)
+#   略超3h任务门(raw=7292.3s=2.03h门内, <=3.5h CORR门)→成本裁定披露(见predeclare草案cost_adjudication)。
+#   分片双跑job padded最大=21876.8s=364.6min → CORR seq5裁定: walk timeout=360min(GitHub job上限, 最大裕量;
+#   raw双跑=243.1min即1.48×裕量; v6 CI实测锚4443s<预估5955s支持充分性; 超时fail-closed不择优)。
+#   预声明机械 contingency(成本驱动非结果驱动, 全量跑前写死): 若某分片job超时→该体制拆run1/run2两个单跑job,
+#   bytecheck移merge job(assemble前置核验), 受控修订披露; 禁接受部分跑/禁择优。
+#   merge为第4个job=纯聚合+统计(assemble+merge, 分钟级): ≤3job约束作用于walk分片,
+#   此安排=controlled_deviation_disclosure, CORR seq5裁定ACCEPTED(见predeclare_nba_deep_v7.json)。
+#   每分片job内: run1/run2独立进程+bytecheck(--tag分片, 剥时间戳sort_keys规范化sha, 非MLP分歧exit2禁择优);
+#   merge job: checkout main(含三分片回传)→gunzip票→assemble(核验分片bytecheck全pass+聚后重算assembled bytecheck)
+#   →merge(F0 parity carry-forward重核验链420键+180读数BH+300配对+基线+verdict预声明五分支)。
+# push.paths仅自身yml(唯一触发); 独立并发组nba-deep-v7 cancel-in-progress:false。
+# python-version显式'3.12.16'(runner全量版本硬断言四元组); 触发避开:09/:39落盘分钟(建议性)。
+# 产物[skip ci]回main＋pull --rebase --autostash重试5耗尽exit1(v6 seq8基建加固口径);
+#   walk分片job各自只add自身分片路径(互不相交, rebase无冲突); Commit/Upload if:always();
+#   tickets_deep.json.gz入git(诊断载体), merge job gunzip后assemble。
+# 生产gate零接触: merge只写 nba_deep_v7/merge/gate_suggestion.json(SUGGESTION_ONLY_NOT_WIRED, 待用户批准);
+#   gate_passers=[]跑前写死, expected_new_tally=0。每日已结算冻结档案不在本工作流任何写路径内。
+on:
+  push:
+    paths: ['.github/workflows/nba_deep_v7.yml']
+concurrency:
+  group: nba-deep-v7
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  walk:
+    name: Walk ${{ matrix.regime }} (双跑+分片bytecheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        regime: [expanding, rolling1200, decay180]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn,sys;print(sys.version.split()[0],numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          mkdir -p /workspace/.pylibs
+      - name: Walk run1 (${{ matrix.regime }} B100+B50, 15臂×2市场)
+        run: python3 /workspace/scripts/nba_deep_v7.py walk --cells ${{ matrix.regime }}_B100,${{ matrix.regime }}_B50
+        env:
+          NBA_V7_RUN: '1'
+          RETRO_OUT: /workspace/data/research/nba_deep_v7/walk_run1_${{ matrix.regime }}
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Walk run2 (独立进程双跑)
+        run: python3 /workspace/scripts/nba_deep_v7.py walk --cells ${{ matrix.regime }}_B100,${{ matrix.regime }}_B50
+        env:
+          NBA_V7_RUN: '2'
+          RETRO_OUT: /workspace/data/research/nba_deep_v7/walk_run2_${{ matrix.regime }}
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Bytecheck (分片双跑规范化sha, fail不择优exit2)
+        run: |
+          python3 /workspace/scripts/nba_deep_v7.py bytecheck \
+            --dir1 /workspace/data/research/nba_deep_v7/walk_run1_${{ matrix.regime }} \
+            --dir2 /workspace/data/research/nba_deep_v7/walk_run2_${{ matrix.regime }} \
+            --tag ${{ matrix.regime }}
+        env:
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Commit shard results back to main (只add自身分片路径, always回传)
+        if: always()
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          RG=${{ matrix.regime }}
+          gzip -kf data/research/nba_deep_v7/walk_run1_$RG/tickets_deep.json 2>/dev/null || true
+          gzip -kf data/research/nba_deep_v7/walk_run2_$RG/tickets_deep.json 2>/dev/null || true
+          git add data/research/nba_deep_v7/walk_run1_$RG/fullback_test.json \
+                  data/research/nba_deep_v7/walk_run1_$RG/audit_deep.json \
+                  data/research/nba_deep_v7/walk_run1_$RG/tickets_deep.json.gz \
+                  data/research/nba_deep_v7/walk_run2_$RG/fullback_test.json \
+                  data/research/nba_deep_v7/walk_run2_$RG/audit_deep.json \
+                  data/research/nba_deep_v7/walk_run2_$RG/tickets_deep.json.gz \
+                  data/research/nba_deep_v7/bytecheck/bytecheck_$RG.json \
+                  data/research/nba_deep_v7/lock_checks/ 2>/dev/null || true
+          git commit -m "nba_deep_v7: shard $RG double-run + bytecheck (gate suggestion only) [skip ci]" || echo "nothing to commit"
+          for i in 1 2 3 4 5; do
+            git pull --rebase --autostash origin main && git push origin HEAD:main && break
+            echo "push attempt $i failed, retry in 15s"; git rebase --abort 2>/dev/null || true; sleep 15
+          done
+          git log --oneline -2
+          if ! git diff --quiet HEAD origin/main 2>/dev/null; then
+            echo "push exhausted retries"; exit 1
+          fi
+      - name: Upload shard artifacts (always回传)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-v7-shard-${{ matrix.regime }}
+          path: |
+            data/research/nba_deep_v7/walk_run1_${{ matrix.regime }}/
+            data/research/nba_deep_v7/walk_run2_${{ matrix.regime }}/
+            data/research/nba_deep_v7/bytecheck/bytecheck_${{ matrix.regime }}.json
+          retention-days: 14
+  merge:
+    name: Assemble + Merge (纯聚合+统计, needs三分片)
+    needs: walk
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.16'
+      - name: Pin deps
+        run: |
+          python3 -m pip install --quiet numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0
+          python3 -c "import numpy,scipy,sklearn,sys;print(sys.version.split()[0],numpy.__version__,scipy.__version__,sklearn.__version__)"
+      - name: Link workspace
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          mkdir -p /workspace/.pylibs
+      - name: Gunzip shard tickets (assemble读raw tickets_deep.json)
+        run: |
+          for RG in expanding rolling1200 decay180; do
+            for RUN in 1 2; do
+              gzip -dkf data/research/nba_deep_v7/walk_run${RUN}_${RG}/tickets_deep.json.gz
+            done
+          done
+      - name: Assemble (核验三分片bytecheck全pass→聚6格WALK1/WALK2+重算assembled bytecheck)
+        run: python3 /workspace/scripts/nba_deep_v7.py assemble
+        env:
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Merge (F0 parity carry-forward锚+180读数BH+300配对簇检验+基线+verdict预声明)
+        run: |
+          set -o pipefail
+          python3 /workspace/scripts/nba_deep_v7.py merge 2>&1 | tee data/research/nba_deep_v7/merge_log.txt
+        env:
+          PYTHONPATH: /workspace/.pylibs
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+      - name: Commit results back to main repo (always回传+tickets gz诊断载体)
+        if: always()
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          gzip -kf data/research/nba_deep_v7/walk_run1/tickets_deep.json 2>/dev/null || true
+          gzip -kf data/research/nba_deep_v7/walk_run2/tickets_deep.json 2>/dev/null || true
+          git add data/research/nba_deep_v7/merge/ \
+                  data/research/nba_deep_v7/merge_log.txt \
+                  data/research/nba_deep_v7/lock_checks/ \
+                  data/research/nba_deep_v7/bytecheck/ \
+                  data/research/nba_deep_v7/walk_run1/fullback_test.json \
+                  data/research/nba_deep_v7/walk_run1/audit_deep.json \
+                  data/research/nba_deep_v7/walk_run1/tickets_deep.json.gz \
+                  data/research/nba_deep_v7/walk_run2/fullback_test.json \
+                  data/research/nba_deep_v7/walk_run2/audit_deep.json \
+                  data/research/nba_deep_v7/walk_run2/tickets_deep.json.gz 2>/dev/null || true
+          git commit -m "nba_deep_v7: assemble + merge regime-axis 6cells (gate suggestion only) [skip ci]" || echo "nothing to commit"
+          for i in 1 2 3 4 5; do
+            git pull --rebase --autostash origin main && git push origin HEAD:main && break
+            echo "push attempt $i failed, retry in 15s"; git rebase --abort 2>/dev/null || true; sleep 15
+          done
+          git log --oneline -2
+          if ! git diff --quiet HEAD origin/main 2>/dev/null; then
+            echo "push exhausted retries"; exit 1
+          fi
+      - name: Upload artifacts (always回传)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deep-v7-merge
+          path: |
+            data/research/nba_deep_v7/walk_run1/
+            data/research/nba_deep_v7/walk_run2/
+            data/research/nba_deep_v7/bytecheck/
+            data/research/nba_deep_v7/merge/
+          retention-days: 14
