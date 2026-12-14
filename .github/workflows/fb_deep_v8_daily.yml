@@ -197,3 +197,4 @@ jobs:
           done
           echo "push 五次均失败（产物已上传artifact fb_deep_v8_products，可人工恢复）"
           exit 1
+# CORR-V8DAILY-CATCHUP-2026-12-14T12:10:50Z push自测: 11:50Z首次定时tick逾20min未投递(当日cron缺口模式), 补跑每日重建; B9首周逐日核验义务留痕
