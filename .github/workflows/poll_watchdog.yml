@@ -102,3 +102,4 @@ jobs:
 # OPS-AUDIT-round3 2026-12-13T17:55:28Z: 看门狗*/20 cron实测饿死(最近8轮间隔8-13h), poll上轮16:05Z距今>75min; 本行真实diff触发自测补跑(force=0)。
 # CORR-WATCHDOG-CATCHUP-20261214T0810Z: cron */20 dropped ticks since 04:51Z (workflows active, GitHub scheduled-run delivery gap). Push self-test to restore watchdog check (idempotent: poll catchup 07:51Z <75min so check-only, no re-dispatch). Zero logic change.
 # CORR-WATCHDOG-CATCHUP-20261214T0820Z: re-trigger push self-test WITHOUT [skip ci] (prior commit 39774274bf29 carried [skip ci] which suppressed the push trigger; lesson: public-repo workflow-file catchup commits must NOT use [skip ci]). Idempotent check-only.
+# CORR-WATCHDOG-CATCHUP-2026-12-14T10:22:30Z push自测: cron丢tick(watchdog自04:51Z无schedule; poll 09:05Z后>75min stale), 验证watchdog dispatch补跑路径+刷新WD_LEDGER
