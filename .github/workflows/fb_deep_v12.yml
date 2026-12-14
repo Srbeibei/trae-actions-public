@@ -1,0 +1,229 @@
+# 公开执行仓镜像（CORR-MIRROR模式，同poll_2h/nba_deep_v7）：本仓为唯一CI执行仓；
+#   私有主仓Srbeibei/trae-workspace-backup同名yml仅留痕（私仓Actions计费阻断，其push自测不执行）。
+# CORR_adapt_v1 seq8冻结（FROZEN_EXECUTION_GO，主会话裁定A1-A10）后由主会话创建本文件触发；触发commit禁带[skip ci]。
+# 与私有主仓版差异仅限本头注释（新文件创建，无公开基底；CORR-SYNC-GUARD-20261209增量规则满足）。
+# fb_deep_v12：足球频率×校准尾析因回测（adapt_v1 CORR_adapt_v1.json seq1冻结+seq2受控修订权威，CI算力）
+# 6格=块单位{28日历天,100场}×ISO_K{900,300,150}；每格8臂=RF/HGB/LR/ET×FD×ah/ou；超参冻结CGRID零调参。
+# 可选对照格{14日历天,K300}由成本门控冒烟机械规则决定纳入（非结果驱动）。
+# parity锚：cal28_K900格 RF ah@FD 复现v11冻结读数 n=1242/ROI=+8.61%/perm p=0.0002/利润和=114.47（程序化提取）。
+# 防火墙v2 L157原生date-strict；MIN_TRAIN_POOLED=900各格同一；断言各格锚点集相同；fb全程seed42。
+# 分片（seq1/seq2 shard_rule预声明机械响应）：冒烟重锚最终格集(含机械决定的可选格)单job单run/双跑+merge投影
+#   vs 3.0h/5.5h门；超预算 → 按市场分片 ah/ou 各一双跑job + 独立merge job = 3job(<=3)。
+#   族内配对比较全在片内(同cls×mk)；全局BH(m=非基线臂数跨ah/ou)在merge重算；parity锚臂仅ah片。
+# 流程（每片）：smoke(成本重锚+尾重叠实算+parity冒烟+分片门) → run1+run2独立进程双跑 → bytecheck(剥时间戳
+#   sort_keys规范化sha,分歧exit2禁择优) → artifact；merge job聚合两片 → verdict对照预声明分支+生产门零触碰
+#   gate_suggestion → artifact保险 → 定向commit回私有main（单一committer=merge job,避免双job推送竞争）。
+# 回测-only，expected_new_tally=0，gate_passers=[]跑前写死。16锁fail-closed（seq1 sha_locks.files逐项）。
+# 自测触发：本仓push.paths本文件=唯一触发；触发commit禁带[skip ci]。
+# 本文件副本存私有仓data/research/fb_deep_v12/留痕；公开仓镜像触发须主会话验证+seq8冻结后执行（禁提前push公开仓）。
+#   （seq编号勘误：代理草案曾写seq4为其本地编号；CORR_adapt_v1实际冻结seq=8，seqs1..7已占用。）
+name: 足球频率校准尾析因fb_deep_v12（市场分片双跑+bytecheck+merge，CI算力）
+
+on:
+  push:
+    paths:
+      - '.github/workflows/fb_deep_v12.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fb-deep-v12
+  cancel-in-progress: false
+
+jobs:
+  shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [ah, ou]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12.16（显式钉死,runner内CI四元组硬断言）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+
+      - name: 安装pin依赖（pypi.org直连；scipy==1.18.0按任务指定,与v11的1.18.1差异已披露）
+        run: python3 -m pip install --quiet -i https://pypi.org/simple numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0 pandas pyarrow
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+          mkdir -p data/research/fb_deep_v12
+
+      - name: 解压tickets_v43（134MB超GitHub单文件限，用已commit的gz；sha锁runner内断言）
+        run: |
+          cd /workspace
+          if [ ! -f data/research/fb_ahou_v43/tickets_v43.json ]; then
+            gunzip -kc data/research/fb_ahou_v43/tickets_v43.json.gz > data/research/fb_ahou_v43/tickets_v43.json
+          fi
+          sha256sum data/research/fb_ahou_v43/tickets_v43.json
+
+      - name: 冒烟（16锁+块结构锚点集同一断言+尾重叠逐格实算+parity锚冒烟+成本重锚机械决定可选格+分片门）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v12.py smoke > data/research/fb_deep_v12/fb_deep_v12_smoke_${{ matrix.market }}.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_deep_v12/fb_deep_v12_smoke_${{ matrix.market }}.log
+          exit $rc
+
+      - name: 运行 fb_deep_v12 run1（独立进程；本片市场；锁核验+FD构建+6/7格walk+parity全量(ah片)+片内BH）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          FB_V12_RUN: "1"
+          FB_V12_MARKET: ${{ matrix.market }}
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v12.py walk > data/research/fb_deep_v12/fb_deep_v12_run1_${{ matrix.market }}.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_deep_v12/fb_deep_v12_run1_${{ matrix.market }}.log
+          exit $rc
+
+      - name: 运行 fb_deep_v12 run2（独立进程；本片市场）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          FB_V12_RUN: "2"
+          FB_V12_MARKET: ${{ matrix.market }}
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v12.py walk > data/research/fb_deep_v12/fb_deep_v12_run2_${{ matrix.market }}.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_deep_v12/fb_deep_v12_run2_${{ matrix.market }}.log
+          exit $rc
+
+      - name: bytecheck（本片双跑剥时间戳sort_keys规范化sha+票级解压byte相等；分歧exit2禁择优）
+        env:
+          FB_V12_MARKET: ${{ matrix.market }}
+        run: |
+          cd /workspace
+          python3 scripts/fb_deep_v12.py bytecheck
+
+      - name: 上传本片产物保险（always回传；merge job聚合）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb-v12-shard-${{ matrix.market }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            data/research/fb_deep_v12/shards/${{ matrix.market }}/
+            data/research/fb_deep_v12/smoke/
+            data/research/fb_deep_v12/lock_checks/
+            data/research/fb_deep_v12/fb_deep_v12_smoke_${{ matrix.market }}.log
+            data/research/fb_deep_v12/fb_deep_v12_run1_${{ matrix.market }}.log
+            data/research/fb_deep_v12/fb_deep_v12_run2_${{ matrix.market }}.log
+
+  merge:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓（full history供rebase）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 0
+
+      - name: 配置Python 3.12.16
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+
+      - name: 安装pin依赖
+        run: python3 -m pip install --quiet -i https://pypi.org/simple numpy==2.5.3 scipy==1.18.0 scikit-learn==1.9.0 pandas pyarrow
+
+      - name: 建立 /workspace 符号链接
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          mkdir -p data/research/fb_deep_v12
+
+      - name: 下载两片产物（ah/ou shards聚合到 data/research/fb_deep_v12/）
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fb-v12-shard-*
+          merge-multiple: true
+          path: data/research/fb_deep_v12
+
+      - name: 解压tickets_v43（merge锁核验需要原始语料文件存在）
+        run: |
+          cd /workspace
+          if [ ! -f data/research/fb_ahou_v43/tickets_v43.json ]; then
+            gunzip -kc data/research/fb_ahou_v43/tickets_v43.json.gz > data/research/fb_ahou_v43/tickets_v43.json
+          fi
+
+      - name: merge（聚合ah/ou片+全局BH(m=非基线臂数)+verdict对照预声明分支+parity报告+生产门零触碰gate_suggestion）
+        run: |
+          cd /workspace
+          set -o pipefail
+          python3 scripts/fb_deep_v12.py merge 2>&1 | tee data/research/fb_deep_v12/fb_deep_v12_merge.log
+
+      - name: 上传merge产物保险（always回传）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb-v12-merge
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            data/research/fb_deep_v12/merge/
+            data/research/fb_deep_v12/fb_deep_v12_merge.log
+
+      - name: 提交并推送产物（定向清单，禁add -A；pull --rebase --autostash重试5耗尽exit1）
+        if: always()
+        run: |
+          cd /workspace
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/research/fb_deep_v12/shards/ \
+                  data/research/fb_deep_v12/smoke/ \
+                  data/research/fb_deep_v12/lock_checks/ \
+                  data/research/fb_deep_v12/merge/ \
+                  data/research/fb_deep_v12/fb_deep_v12_smoke_ah.log \
+                  data/research/fb_deep_v12/fb_deep_v12_smoke_ou.log \
+                  data/research/fb_deep_v12/fb_deep_v12_run1_ah.log \
+                  data/research/fb_deep_v12/fb_deep_v12_run1_ou.log \
+                  data/research/fb_deep_v12/fb_deep_v12_run2_ah.log \
+                  data/research/fb_deep_v12/fb_deep_v12_run2_ou.log \
+                  data/research/fb_deep_v12/fb_deep_v12_merge.log 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "fb_deep_v12: 频率×校准尾析因市场分片双跑+bytecheck+merge（CI, gate suggestion only） [skip ci]" || echo "nothing to commit"
+          for i in 1 2 3 4 5; do
+            git pull --rebase --autostash origin main && git push origin HEAD:main && break
+            echo "push attempt $i failed, retry in 15s"; git rebase --abort 2>/dev/null || true; sleep 15
+          done
+          git log --oneline -2
+          if ! git diff --quiet HEAD origin/main 2>/dev/null; then
+            echo "push exhausted retries（产物已上传artifact fb-v12-merge，可人工恢复）"; exit 1
+          fi
