@@ -10,6 +10,8 @@ name: NBA Deep v6 (SCHED特征轴, 单job双跑+bytecheck+merge)
 # 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
 # rerun seq5: bytecheck递归剥键+build_seconds勘误修复(runner 801461b6fba9, CORR seq4-6)后全新双跑触发 2026-12-14T01:33:40Z
 # rerun seq8: run 49192513356 Merge步failure真因未定(logs 401); 误诊更正(runner代码健全,本地四段实测PASS)+基建加固取ground truth
+# rerun seq10: run 49211761504 Merge failure ground truth=v1._perm_p返回dict而cmd_merge三处当float用(TypeError dict<dict);
+#   按v5 L558先例三处最小修复(runner 793ea8d7c6be, CORR seq10), 本地完整merge PASS(no_improvement)后全新双跑; 统计判据零改动。
 on:
   push:
     paths: ['.github/workflows/nba_deep_v6.yml']
