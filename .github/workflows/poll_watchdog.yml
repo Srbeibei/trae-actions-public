@@ -104,3 +104,4 @@ jobs:
 # CORR-WATCHDOG-CATCHUP-20261214T0820Z: re-trigger push self-test WITHOUT [skip ci] (prior commit 39774274bf29 carried [skip ci] which suppressed the push trigger; lesson: public-repo workflow-file catchup commits must NOT use [skip ci]). Idempotent check-only.
 # CORR-WATCHDOG-CATCHUP-2026-12-14T10:22:30Z push自测: cron丢tick(watchdog自04:51Z无schedule; poll 09:05Z后>75min stale), 验证watchdog dispatch补跑路径+刷新WD_LEDGER
 # CORR-WATCHDOG-CATCHUP-2026-12-14T12:52:22Z push自测: GitHub cron丢tick持续(watchdog/poll schedule缺口), 触发watchdog核验dispatch补跑路径+刷新WD_LEDGER
+# CORR-WATCHDOG-CATCHUP-2026-12-14T12:55:41Z push自测: GitHub cron丢tick持续(watchdog/poll schedule缺口), 触发watchdog核验dispatch补跑路径+刷新WD_LEDGER
