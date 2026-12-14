@@ -64,6 +64,16 @@ jobs:
           ls -ld /workspace
           mkdir -p data/research/fb_deep_v12
 
+      - name: 清理checkout陈旧分片产物（seq9防launder：本片artifact只含本run新产物）
+        run: |
+          cd /workspace
+          rm -rf data/research/fb_deep_v12/shards/${{ matrix.market }} \
+                 data/research/fb_deep_v12/smoke \
+                 data/research/fb_deep_v12/lock_checks
+          rm -f data/research/fb_deep_v12/fb_deep_v12_smoke_${{ matrix.market }}.log \
+                data/research/fb_deep_v12/fb_deep_v12_run1_${{ matrix.market }}.log \
+                data/research/fb_deep_v12/fb_deep_v12_run2_${{ matrix.market }}.log
+
       - name: 解压tickets_v43（134MB超GitHub单文件限，用已commit的gz；sha锁runner内断言）
         run: |
           cd /workspace
@@ -166,6 +176,21 @@ jobs:
           sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
           mkdir -p data/research/fb_deep_v12
 
+      - name: 清理checkout陈旧产物（seq9防launder：merge只读本run两片artifact）
+        run: |
+          cd /workspace
+          rm -rf data/research/fb_deep_v12/shards \
+                 data/research/fb_deep_v12/smoke \
+                 data/research/fb_deep_v12/lock_checks \
+                 data/research/fb_deep_v12/merge
+          rm -f data/research/fb_deep_v12/fb_deep_v12_smoke_ah.log \
+                data/research/fb_deep_v12/fb_deep_v12_smoke_ou.log \
+                data/research/fb_deep_v12/fb_deep_v12_run1_ah.log \
+                data/research/fb_deep_v12/fb_deep_v12_run1_ou.log \
+                data/research/fb_deep_v12/fb_deep_v12_run2_ah.log \
+                data/research/fb_deep_v12/fb_deep_v12_run2_ou.log \
+                data/research/fb_deep_v12/fb_deep_v12_merge.log
+
       - name: 下载两片产物（ah/ou shards聚合到 data/research/fb_deep_v12/）
         uses: actions/download-artifact@v4
         with:
@@ -197,23 +222,22 @@ jobs:
             data/research/fb_deep_v12/merge/
             data/research/fb_deep_v12/fb_deep_v12_merge.log
 
-      - name: 提交并推送产物（定向清单，禁add -A；pull --rebase --autostash重试5耗尽exit1）
+      - name: 提交并推送产物（定向清单，禁add -A；seq10修复=目录与逐log条件add容忍失败片缺失；pull --rebase --autostash重试5耗尽exit1）
         if: always()
         run: |
           cd /workspace
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/research/fb_deep_v12/shards/ \
-                  data/research/fb_deep_v12/smoke/ \
-                  data/research/fb_deep_v12/lock_checks/ \
-                  data/research/fb_deep_v12/merge/ \
-                  data/research/fb_deep_v12/fb_deep_v12_smoke_ah.log \
-                  data/research/fb_deep_v12/fb_deep_v12_smoke_ou.log \
-                  data/research/fb_deep_v12/fb_deep_v12_run1_ah.log \
-                  data/research/fb_deep_v12/fb_deep_v12_run1_ou.log \
-                  data/research/fb_deep_v12/fb_deep_v12_run2_ah.log \
-                  data/research/fb_deep_v12/fb_deep_v12_run2_ou.log \
-                  data/research/fb_deep_v12/fb_deep_v12_merge.log 2>/dev/null || true
+          for d in shards smoke lock_checks merge; do
+            p="data/research/fb_deep_v12/$d"
+            if [ -d "$p" ]; then git add "$p"; else echo "missing dir: $p"; fi
+          done
+          for f in fb_deep_v12_smoke_ah fb_deep_v12_smoke_ou \
+                   fb_deep_v12_run1_ah fb_deep_v12_run1_ou \
+                   fb_deep_v12_run2_ah fb_deep_v12_run2_ou fb_deep_v12_merge; do
+            p="data/research/fb_deep_v12/${f}.log"
+            if [ -f "$p" ]; then git add "$p"; else echo "missing log (片失败先于生成, 容忍): $p"; fi
+          done
           if git diff --cached --quiet; then
             echo "无产物变更，跳过提交"
             exit 0
