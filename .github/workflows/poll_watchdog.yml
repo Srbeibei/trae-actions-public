@@ -100,3 +100,4 @@ jobs:
 
 # CORR-A2-VERIFY-20261209：无活跃轮manifest分支验证触发（增量注释，零逻辑变更）
 # OPS-AUDIT-round3 2026-12-13T17:55:28Z: 看门狗*/20 cron实测饿死(最近8轮间隔8-13h), poll上轮16:05Z距今>75min; 本行真实diff触发自测补跑(force=0)。
+# CORR-WATCHDOG-CATCHUP-20261214T0810Z: cron */20 dropped ticks since 04:51Z (workflows active, GitHub scheduled-run delivery gap). Push self-test to restore watchdog check (idempotent: poll catchup 07:51Z <75min so check-only, no re-dispatch). Zero logic change.
