@@ -28,6 +28,10 @@ name: 每小时轮询预测（NBA+足球，窗口(now,now+2h]）
 # CORR-POLL-WATCHDOG-20261214: schedule丢tick(13:37Z后~2.5h无轮, watchdog亦停13:51Z)——
 #   touch本yml走自测通道补跑一轮(50min守卫仍生效, 上轮settle 13:40Z已过守卫)。
 #   教训: 触发commit消息禁带[skip ci](GitHub会吞push触发, 实测0cf73d13未产生run)。
+# CORR-D4-GUARD-20261214（CORR_adapt_v1 seq6）：candidate_forward.guard_write白名单/黑名单根改realpath解析后比较——
+#   CI的/workspace是checkout目录symlink，写路径realpath解析到/home/runner/...致误报ISOLATION_VIOLATION
+#   （验证轮49320956467 finalize candidate_forward rc=1）；黑名单比较在symlink下同样失效一并修复。
+#   白名单/黑名单内容零改动，本地实目录语义不变；symlink模拟4断言+本地isolation_selftest 7/7全过。
 on:
   schedule:
     - cron: "0 * * * *"
