@@ -334,6 +334,15 @@ jobs:
           fi
           rm -rf _artifacts
 
+      - name: 解压tickets_v43（CORR-D4-GZ-20261214：D4候选前向需raw语料；134MB超GitHub单文件限，用已commit的gz，沿fb_deep_v11先例）
+        run: |
+          if [ ! -f data/research/fb_ahou_v43/tickets_v43.json ]; then
+            gunzip -kc data/research/fb_ahou_v43/tickets_v43.json.gz > data/research/fb_ahou_v43/tickets_v43.json
+          fi
+          sha256sum data/research/fb_ahou_v43/tickets_v43.json
+          # finalize内部git add -A：raw 134MB>GitHub 100MB单文件限，本地exclude防暂存致push拒收（gz已在库，锁语义不变）
+          echo "data/research/fb_ahou_v43/tickets_v43.json" >> .git/info/exclude
+
       - name: 运行 auto_poll finalize（大表重建+案卷合并+快照+内部commit/push）
         run: python3 /workspace/scripts/poll/auto_poll.py finalize
 
