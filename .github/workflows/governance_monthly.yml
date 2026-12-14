@@ -63,3 +63,4 @@ jobs:
           git add -- data/research/governance_v1
           git diff --cached --quiet || git commit -m "chore(governance): 月度复审台账 $(date -u +%Y-%m-%dT%H:%MZ)"
           python3 scripts/poll/git_push_retry.py
+# self-test trigger: governance v3 lock swap executed (private d9ec0d5fd/435836de0, CORR seq14) 2026-12-14T21:13:44Z
