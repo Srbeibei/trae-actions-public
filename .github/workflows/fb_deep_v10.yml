@@ -1,0 +1,159 @@
+# fb_deep_v10：足球深度迭代cycle10（CORR_fb_deep_v10.json seq1+seq2冻结权威，CI算力）
+# SCHED_FB单轴：F0(37维parity锚)/FD(+D6密度43维)/FT(+T4 streak41维)/FDT(47维)，merged宇宙19539锚，
+# K900固定，iso主检验m=8配对+one-sample BH m=24；sig次级披露族；尾部50场纯外样披露族。
+# 流程：run1+run2独立进程双跑 → verdict（规范化sha一致+票级解压byte相等+parity三层+预声明分支裁定）
+#       → artifact保险 → 定向清单commit回私有main。回测-only，生产门零触碰，expected_new_tally=0。
+# 自测触发：本仓push.paths本文件=唯一触发；触发commit禁带[skip ci]。
+# 本文件副本存私有仓data/research/fb_deep_v10/留痕；公开仓.github/workflows/同名文件为触发器。
+name: 足球深度迭代fb_deep_v10（SCHED_FB四featset双跑+verdict，CI算力）
+
+on:
+  push:
+    paths:
+      - '.github/workflows/fb_deep_v10.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fb-deep-v10
+  cancel-in-progress: false
+
+jobs:
+  grid:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出私有主仓
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: 配置Python 3.12.16（显式钉死,runner内CI四元组硬断言）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12.16"
+
+      - name: 安装pin依赖（pypi.org直连，与沙箱/预声明一致）
+        run: python3 -m pip install --quiet -i https://pypi.org/simple numpy==2.5.3 scipy==1.18.1 scikit-learn==1.9.0 pandas pyarrow
+
+      - name: 建立 /workspace 符号链接（runner绝对路径契约）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          ls -ld /workspace
+          mkdir -p data/research/fb_deep_v10
+
+      - name: 解压tickets_v43（134MB超GitHub单文件限，用已commit的gz；sha锁runner内断言）
+        run: |
+          cd /workspace
+          if [ ! -f data/research/fb_ahou_v43/tickets_v43.json ]; then
+            gunzip -kc data/research/fb_ahou_v43/tickets_v43.json.gz > data/research/fb_ahou_v43/tickets_v43.json
+          fi
+          sha256sum data/research/fb_ahou_v43/tickets_v43.json
+          # v2冻结tickets_grid_run1.json.gz由runner内gzip直读，无需解压
+
+      - name: 运行 fb_deep_v10 run1（独立进程；锁核验+SCHED构建+四featset walk+尾部族+parity+统计）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          FB_V10_RUN: "1"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v10.py run > data/research/fb_deep_v10/fb_deep_v10_run1.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_deep_v10/fb_deep_v10_run1.log
+          exit $rc
+
+      - name: 运行 fb_deep_v10 run2（独立进程）
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          FB_V10_RUN: "2"
+        run: |
+          cd /workspace
+          set +e
+          python3 scripts/fb_deep_v10.py run > data/research/fb_deep_v10/fb_deep_v10_run2.log 2>&1
+          rc=$?
+          tail -25 data/research/fb_deep_v10/fb_deep_v10_run2.log
+          exit $rc
+
+      - name: verdict（双跑规范化sha一致+票级解压byte相等+parity三层+预声明分支裁定+report-ready）
+        run: |
+          cd /workspace
+          python3 scripts/fb_deep_v10.py verdict
+
+      - name: 上传产物保险（push失败也可从artifact恢复）
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fb_deep_v10_products
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            data/research/fb_deep_v10/result_grid_run1.json
+            data/research/fb_deep_v10/result_grid_run2.json
+            data/research/fb_deep_v10/tickets_v10_run1.json.gz
+            data/research/fb_deep_v10/tickets_v10_run2.json.gz
+            data/research/fb_deep_v10/audit_v10_run1.json
+            data/research/fb_deep_v10/audit_v10_run2.json
+            data/research/fb_deep_v10/verdict_fb_deep_v10.json
+            data/research/fb_deep_v10/fb_deep_v10_run1.log
+            data/research/fb_deep_v10/fb_deep_v10_run2.log
+
+      - name: 提交并推送产物（定向清单，禁add -A）
+        if: ${{ !cancelled() }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          FILES="data/research/fb_deep_v10/result_grid_run1.json \
+                 data/research/fb_deep_v10/result_grid_run2.json \
+                 data/research/fb_deep_v10/tickets_v10_run1.json.gz \
+                 data/research/fb_deep_v10/tickets_v10_run2.json.gz \
+                 data/research/fb_deep_v10/audit_v10_run1.json \
+                 data/research/fb_deep_v10/audit_v10_run2.json \
+                 data/research/fb_deep_v10/verdict_fb_deep_v10.json \
+                 data/research/fb_deep_v10/fb_deep_v10_run1.log \
+                 data/research/fb_deep_v10/fb_deep_v10_run2.log"
+          for f in $FILES; do
+            if [ -f "$f" ]; then git add "$f"; else echo "缺少产物（前序步骤可能失败）：$f"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "无产物变更，跳过提交"
+            exit 0
+          fi
+          git commit -m "fb_deep_v10：SCHED_FB四featset双跑+verdict（CI） [skip ci]"
+          for i in 1 2 3 4 5; do
+            if git push origin HEAD:main; then exit 0; fi
+            echo "push 失败，第 $i 次重试：fetch + rebase（定向清单）"
+            git fetch --depth=50 origin main
+            if ! git diff --quiet -- data/research/fb_deep_v10/; then
+              for f in $FILES; do
+                if [ -f "$f" ]; then git add "$f"; fi
+              done
+              git commit --amend --no-edit
+            fi
+            if ! git rebase origin/main; then
+              for f in $(git diff --name-only --diff-filter=U); do
+                case "$f" in
+                  data/research/fb_deep_v10/*)
+                    echo "冲突文件取本次产物版：$f"
+                    git checkout --theirs -- "$f" ;;
+                  *)
+                    echo "冲突文件取远端版：$f"
+                    git checkout --ours -- "$f" ;;
+                esac
+                git add "$f"
+              done
+              GIT_EDITOR=true git rebase --continue || { git rebase --abort; exit 1; }
+            fi
+          done
+          echo "push 五次均失败（产物已上传artifact fb_deep_v10_products，可人工恢复）"
+          exit 1
