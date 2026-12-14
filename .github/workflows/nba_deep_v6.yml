@@ -7,6 +7,7 @@ name: NBA Deep v6 (SCHED特征轴, 单job双跑+bytecheck+merge)
 # 产物[skip ci]回main＋pull --rebase --autostash重试5耗尽exit1; tickets不入git(仅artifact retention14)。
 # 生产gate零接触: merge只写 nba_deep_v6/merge/gate_suggestion.json(SUGGESTION_ONLY_NOT_WIRED, 待用户批准)。
 # 每日已结算冻结档案(CORR-DAILY-IMMUTABLE-v1)不在本工作流任何写路径内。
+# rerun seq5: bytecheck递归剥键+build_seconds勘误修复(runner 801461b6fba9, CORR seq4-6)后全新双跑触发 2026-12-14T01:33:40Z
 on:
   push:
     paths: ['.github/workflows/nba_deep_v6.yml']
