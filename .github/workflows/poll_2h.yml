@@ -3,6 +3,7 @@
 #   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
 #   注意：push paths中的scripts/**路径在本仓不存在=永不匹配（死配置无害）；
 #   脚本改动后如需自测，touch本yml重新push或用PAT workflow_dispatch。
+# CORR-CI-FINALIZE-FIX-20261219: 主仓已推fb_test_ext_v1新版(271cells)+TPL_SHA同步rich模板(a3a64d);touch自测验证finalize全绿。
 name: 每小时轮询预测（NBA+足球，窗口(now,now+2h]）
 
 # CORR-POLL-1H2H-20261201（用户指令：每1h预测未来2h内赛事；重复赛事沿用idx重冻，最新冻结票为准）：
@@ -376,3 +377,4 @@ jobs:
 # CORR-POLL-CATCHUP-2026-12-14T09:05:34Z: cron丢tick(08:37Z未投递,上次run07:51Z>75min), push自测补跑; 零逻辑改动
 
 # keepalive-touch 2026-12-14T17:11:56Z: dispatcher 16:07/17:07Z tick连续丢轮, push增量注释补跑poll (CORR-SYNC-GUARD增量diff; 预测50min守卫幂等, 无重复出票风险)。
+
