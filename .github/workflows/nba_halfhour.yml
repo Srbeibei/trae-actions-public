@@ -56,3 +56,5 @@ jobs:
           git add -A
           git diff --cached --quiet || git commit -m "nba_halfhour: $(date -u +%Y%m%dT%H%M)Z 采样 [skip ci]"
           python3 /workspace/scripts/poll/git_push_retry.py 3
+
+# CORR-POLL-FIX-20261221: touch workflow自测（同上：验证盘口采样链恢复）

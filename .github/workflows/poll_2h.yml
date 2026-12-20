@@ -378,3 +378,5 @@ jobs:
 
 # keepalive-touch 2026-12-14T17:11:56Z: dispatcher 16:07/17:07Z tick连续丢轮, push增量注释补跑poll (CORR-SYNC-GUARD增量diff; 预测50min守卫幂等, 无重复出票风险)。
 
+
+# CORR-POLL-FIX-20261221: touch workflow自测（主仓修复CI再生缺数据集/None roi/前向臂注入/ledger缺链后验证）
