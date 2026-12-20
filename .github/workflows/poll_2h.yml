@@ -383,3 +383,5 @@ jobs:
 # CORR-POLL-FIX-20261221b: 二轮验证（FB_FORWARD断言/oi11/ledger内存重复append修复）
 
 # CORR-POLL-FIX-20261221c: touch自测（assemble_model_meta._nba_obs 兼容 tickets dict + settlement 口径修复验证）
+
+# CORR-POLL-CATCHUP-20261220T1929Z: schedule丢tick(19:00Z无run)；touch自测通道补跑一轮（50min守卫已过，force自测语义；零逻辑改动）。
