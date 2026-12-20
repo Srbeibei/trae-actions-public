@@ -42,6 +42,12 @@ jobs:
       - name: 安装依赖（与主仓门禁一致）
         run: python3 -m pip install --break-system-packages pyyaml pyarrow numpy pandas scikit-learn joblib scipy flask
 
+      - name: 解压大体积研究数据集（gitignore 的 .json 不入库，回归测试需读）
+        run: |
+          for f in data/research/fb_ext_v2/dataset_fb_ext_v2.json; do
+            if [ ! -f "$f" ] && [ -f "$f.gz" ]; then gunzip -k "$f.gz"; fi
+          done
+
       - name: Phase 0 静态门禁
         run: python3 scripts/ops/check_phase0.py
 
