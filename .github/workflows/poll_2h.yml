@@ -380,3 +380,4 @@ jobs:
 
 
 # CORR-POLL-FIX-20261221: touch workflow自测（主仓修复CI再生缺数据集/None roi/前向臂注入/ledger缺链后验证）
+# CORR-POLL-FIX-20261221b: 二轮验证（FB_FORWARD断言/oi11/ledger内存重复append修复）
