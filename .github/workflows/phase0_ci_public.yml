@@ -1,0 +1,52 @@
+# CORR-PHASE0-CI-PUBLIC-20261221：Phase 0 最小 CI 门禁迁至公开执行仓（公开仓Actions免费不限分钟，不消耗私有仓额度）。
+#   检出私有主仓 Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），只读校验，不回写。
+#   校验：check_phase0（workflow/tasks/manifest/静态清单）+ check_phase1（账本/覆盖/模型注册/试验台账）+ unittest 回归。
+name: Phase 0 CI Gate (public executor)
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/phase0_ci_public.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  phase0-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出私有主仓（只读校验）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+
+      - name: 安装依赖（与主仓门禁一致）
+        run: python3 -m pip install --break-system-packages pyyaml pyarrow numpy pandas scikit-learn joblib scipy flask
+
+      - name: Phase 0 静态门禁
+        run: python3 scripts/ops/check_phase0.py
+
+      - name: Phase 1 门禁（账本/覆盖/模型注册/试验台账）
+        run: python3 scripts/ops/check_phase1.py
+
+      - name: 回归测试
+        run: python3 -m unittest discover -s tests -v
