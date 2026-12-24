@@ -2,6 +2,7 @@
 # CORR-CI-SELFTEST-20261222: touch触发自测（finalize 补齐 seq138+缺失快照后全绿验证）
 # CORR-SEQ189-REPLAY-WIRE-20261224: 回补追加独立规则修正批，大表兼容旧公式0/0，触发完整补测。
 # CORR-SEQ189-REPLAY-WIRE-FIX2-20261224: 修正pc.R补票入口与full-chain递归门禁，验证429f7f31ae。
+# CORR-B200-PRODUCTION-LEARN-20261224: 独立NBA/足球增量学习job，验证743025cbfa及最新发布。
 # MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
 #   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
 #   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
@@ -69,10 +70,10 @@ concurrency:
 
 # CORR-POLL-PARALLEL-20261202（用户指令：每小时轮询拆并行子任务）：
 #   predict（核心：未来2h信息收集+预测）/ settle（ledger未结算全量扫描：终盘采集入案卷+完赛结算）/
-#   schedule（未来12h赛程）三job并行，各自打包变更产物为artifact；
-#   finalize（needs三者，if always&&!cancelled）下载解包覆盖→大表/案卷/快照→内部commit/push。
-#   三job产物文件不相交（predict=ledger/冻结批/log；settle=odds_ticks/master/案卷/前向ledger/settle_results/close_lines/settlements；
-#   schedule=espn_schedule_12h.json），解包覆盖安全。50min守卫仅predict保留。
+#   schedule（未来12h赛程）与learn（NBA/足球b200新增后缀）四job并行，各自打包变更产物为artifact；
+#   finalize（needs四者，if always&&!cancelled）下载解包覆盖→大表/案卷/快照→内部commit/push。
+#   四job产物文件不相交（predict=ledger/冻结批/log；settle=odds_ticks/master/案卷/前向ledger/settle_results/close_lines/settlements；
+#   schedule=espn_schedule_12h.json；learn=b200缓存/current/水位），解包覆盖安全。50min守卫仅predict保留。
 # CORR-AUTO-CLEAN-20261203（用户指令：梳理自动任务删冗余）：nba_daily/fb_daily每日workflow删除——
 #   其Pinnacle快照/v28结算冻结/伤病池与小时轮重复或无消费方；独有三步（NBA ticks全天快照/足球master结算/前向准入）
 #   迁入settle job步内隔离执行；不另设cron拆分（现4并行job+步内隔离+finalize兜底push已防级联失败）。
@@ -277,8 +278,77 @@ jobs:
           if-no-files-found: ignore
           retention-days: 1
 
+  learn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出仓库（含b200分片缓存与current水位）
+        uses: actions/checkout@v4
+        with:
+          repository: Srbeibei/trae-workspace-backup
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          fetch-depth: 1
+
+      - name: Python 3.12（与本地冻结环境同 minor 版本）
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 路径映射（脚本硬编码 /workspace 与 pyenv python 路径）
+        run: |
+          sudo ln -sfn "$GITHUB_WORKSPACE" /workspace
+          sudo mkdir -p /root/.pyenv/versions/3.12.15/bin
+          sudo ln -sfn "$(which python3)" /root/.pyenv/versions/3.12.15/bin/python3
+          sudo chmod a+x /root
+          sudo chmod -R a+rX /root/.pyenv
+
+      - name: 安装与本地一致的依赖版本（冻结可复现）
+        run: python3 -m pip install --break-system-packages numpy==2.5.3 scikit-learn==1.9.0 joblib==1.6.0 pandas==3.1.1 requests urllib3 pyarrow==26.0.1 scipy==1.18.0
+
+      - name: git 提交身份
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: 修复 skill data 符号链接
+        run: ln -sfn "$GITHUB_WORKSPACE/data" .trae/skills/basketball-match-predictor/data
+
+      - name: NBA/足球只学习新增结算后缀（独立锁，失败不推进水位）
+        run: |
+          set +e
+          python3 /workspace/scripts/poll/auto_poll.py learn-nba
+          rc_nba=$?
+          python3 /workspace/scripts/poll/auto_poll.py learn-fb
+          rc_fb=$?
+          echo "learn-nba rc=$rc_nba"
+          echo "learn-fb rc=$rc_fb"
+          [ "$rc_nba" -eq 0 ] && [ "$rc_fb" -eq 0 ]
+
+      - name: 打包本子命令变更产物
+        if: ${{ always() && !cancelled() }}
+        run: |
+          git add -A
+          git diff --cached --name-only --diff-filter=ACMR -z > changed.txt
+          if [ -s changed.txt ]; then
+            tar --null -T changed.txt -czf _job_artifact.tgz
+          else
+            echo "learn 无变更产物"
+          fi
+
+      - name: 上传 learn 产物
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: poll-learn
+          path: _job_artifact.tgz
+          if-no-files-found: ignore
+          retention-days: 1
+
   finalize:
-    needs: [predict, settle, schedule]
+    needs: [predict, settle, schedule, learn]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     # CORR-REGEN-PUSH-A1-20261209：push重试内含确定性再生（最坏~3300s）＋兜底step同款重试，
