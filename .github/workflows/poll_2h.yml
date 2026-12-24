@@ -4,6 +4,7 @@
 # CORR-SEQ189-REPLAY-WIRE-FIX2-20261224: 修正pc.R补票入口与full-chain递归门禁，验证429f7f31ae。
 # CORR-B200-PRODUCTION-LEARN-20261224: 独立NBA/足球增量学习job，验证743025cbfa及最新发布。
 # CORR-B200-NOOP-WATERMARK-20261224: 连续no-op保留顺序水位，验证cfdeb759da。
+# CORR-B200-PREFLIGHT-IMMUTABLE-20261224: 预检失败零副作用并恢复顺序水位，验证0182a3cd00。
 # MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
 #   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
 #   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
