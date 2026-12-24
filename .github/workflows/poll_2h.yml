@@ -1,6 +1,7 @@
 # CORR-CI-SELFTEST-20261222b: touch触发自测（补齐seq133/134/137_t1/138数据资产后验证 similarity_clusters 全链全绿）
 # CORR-CI-SELFTEST-20261222: touch触发自测（finalize 补齐 seq138+缺失快照后全绿验证）
 # CORR-SEQ189-REPLAY-WIRE-20261224: 回补追加独立规则修正批，大表兼容旧公式0/0，触发完整补测。
+# CORR-SEQ189-REPLAY-WIRE-FIX2-20261224: 修正pc.R补票入口与full-chain递归门禁，验证429f7f31ae。
 # MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
 #   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
 #   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
