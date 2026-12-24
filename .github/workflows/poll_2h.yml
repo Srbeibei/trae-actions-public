@@ -135,7 +135,7 @@ jobs:
         if: ${{ always() && !cancelled() }}
         run: |
           git add -A
-          git diff --cached --name-only -z > changed.txt
+          git diff --cached --name-only --diff-filter=ACMR -z > changed.txt
           if [ -s changed.txt ]; then
             tar --null -T changed.txt -czf _job_artifact.tgz
           else
@@ -198,7 +198,7 @@ jobs:
         if: ${{ always() && !cancelled() }}
         run: |
           git add -A
-          git diff --cached --name-only -z > changed.txt
+          git diff --cached --name-only --diff-filter=ACMR -z > changed.txt
           if [ -s changed.txt ]; then
             tar --null -T changed.txt -czf _job_artifact.tgz
           else
@@ -259,7 +259,7 @@ jobs:
         if: ${{ always() && !cancelled() }}
         run: |
           git add -A
-          git diff --cached --name-only -z > changed.txt
+          git diff --cached --name-only --diff-filter=ACMR -z > changed.txt
           if [ -s changed.txt ]; then
             tar --null -T changed.txt -czf _job_artifact.tgz
           else
