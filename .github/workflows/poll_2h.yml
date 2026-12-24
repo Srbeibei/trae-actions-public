@@ -6,6 +6,7 @@
 # CORR-B200-NOOP-WATERMARK-20261224: 连续no-op保留顺序水位，验证cfdeb759da。
 # CORR-B200-PREFLIGHT-IMMUTABLE-20261224: 预检失败零副作用并恢复顺序水位，验证0182a3cd00。
 # CORR-B200-REGISTRY-SEMANTIC-20261224: registry说明文本受控语义迁移，验证689230af0f。
+# CORR-FINALIZE-REGEN-CLEAN-20261224: 再生产物全量提交避免后续rebase脏树，验证32e6877dfc。
 # MIGRATED-TO-PUBLIC-EXECUTOR-20261203：本文件在公开执行仓运行（公开仓Actions免费无限分钟），
 #   checkout私有主仓Srbeibei/trae-workspace-backup（token=PRIVATE_REPO_TOKEN secret），
 #   数据照旧commit回私有主仓main；主仓永不公开。主仓同名workflow已禁用防双跑。
